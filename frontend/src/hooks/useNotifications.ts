@@ -1,0 +1,189 @@
+'use client';
+
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { api } from '@/lib/api';
+
+export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'mentions' = 'all') {
+  const queryClient = useQueryClient();
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [permission, setPermission] = useState<NotificationPermission>('default');
+  const wsRef = useRef<WebSocket | null>(null);
+
+  // Check initial browser notification permission
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPermission(Notification.permission);
+    }
+  }, []);
+
+  // Request browser push permission
+  const requestBrowserPermission = useCallback(async () => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        const result = await Notification.requestPermission();
+        setPermission(result);
+        if (result === 'granted') {
+          toast.success('Browser push notifications enabled!');
+        } else {
+          toast.info('Browser push notifications declined.');
+        }
+        return result;
+      } catch (err) {
+        console.error('Error requesting notification permission:', err);
+      }
+    }
+    return 'default';
+  }, []);
+
+  // Fetch initial unread count
+  useEffect(() => {
+    api.get('/api/notifications/unread-count/')
+      .then((res) => {
+        if (typeof res.data?.unread_count === 'number') {
+          setUnreadCount(res.data.unread_count);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Fetch notifications list
+  const { data: notifications, isLoading, error, refetch } = useQuery({
+    queryKey: ['notifications', filterType],
+    queryFn: async () => {
+      const url = filterType === 'all'
+        ? '/api/notifications/'
+        : `/api/notifications/?type=${filterType}`;
+      const res = await api.get(url);
+      return res.data?.results || (Array.isArray(res.data) ? res.data : []);
+    },
+  });
+
+  // Connect to WebSocket notification stream with SSE fallback
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let sse: EventSource | null = null;
+    let isCleanedUp = false;
+
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    const wsUrl = apiUrl.replace(/^http/, 'ws');
+
+    try {
+      ws = new WebSocket(`${wsUrl}/ws/notifications/`);
+      wsRef.current = ws;
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'unread_count' && typeof data.unread_count === 'number') {
+            setUnreadCount(data.unread_count);
+          } else if (data.type === 'notification') {
+            const notif = data.notification;
+            if (typeof data.unread_count === 'number') {
+              setUnreadCount(data.unread_count);
+            } else {
+              setUnreadCount((c) => c + 1);
+            }
+
+            // Invalidate query to refresh notification list
+            queryClient.invalidateQueries({ queryKey: ['notifications'] });
+
+            // 1. In-app Toast alert
+            toast(notif.title || 'New Notification', {
+              description: notif.content || '',
+              action: notif.link ? {
+                label: 'View',
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              } : undefined,
+            });
+
+            // 2. Native Browser Push Notification
+            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+              try {
+                const nativeNotif = new Notification(notif.title || 'NOVA Notification', {
+                  body: notif.content || '',
+                  icon: notif.sender?.avatar || '/favicon.ico',
+                });
+                if (notif.link) {
+                  nativeNotif.onclick = () => {
+                    window.focus();
+                    window.location.href = notif.link;
+                  };
+                }
+              } catch (e) {
+                console.debug('Browser notification error:', e);
+              }
+            }
+          }
+        } catch (e) {
+          console.debug('WS parse error:', e);
+        }
+      };
+
+      ws.onerror = () => {
+        // Fallback to SSE if WebSocket fails
+        if (!isCleanedUp && !sse) {
+          try {
+            sse = new EventSource(`${apiUrl}/api/notifications/stream/`, { withCredentials: true });
+            sse.onmessage = (e) => {
+              try {
+                const payload = JSON.parse(e.data);
+                if (typeof payload.unread_count === 'number') {
+                  setUnreadCount(payload.unread_count);
+                }
+              } catch {}
+            };
+          } catch {}
+        }
+      };
+    } catch {
+      // ignore
+    }
+
+    return () => {
+      isCleanedUp = true;
+      if (ws) ws.close();
+      if (sse) sse.close();
+    };
+  }, [queryClient]);
+
+  const markAsRead = useCallback(async (id: string) => {
+    try {
+      await api.post(`/api/notifications/${id}/read/`);
+      queryClient.setQueriesData({ queryKey: ['notifications'] }, (old: any) =>
+        Array.isArray(old) ? old.map((n) => (n.id === id ? { ...n, is_read: true } : n)) : []
+      );
+      setUnreadCount((c) => Math.max(0, c - 1));
+    } catch (err) {
+      console.error(err);
+    }
+  }, [queryClient]);
+
+  const markAllAsRead = useCallback(async () => {
+    try {
+      await api.post('/api/notifications/read-all/');
+      queryClient.setQueriesData({ queryKey: ['notifications'] }, (old: any) =>
+        Array.isArray(old) ? old.map((n) => ({ ...n, is_read: true })) : []
+      );
+      setUnreadCount(0);
+      toast.success('All notifications marked as read');
+    } catch (err) {
+      console.error(err);
+    }
+  }, [queryClient]);
+
+  return {
+    notifications: notifications || [],
+    isLoading,
+    error,
+    unreadCount,
+    browserPermission: permission,
+    requestBrowserPermission,
+    refetch,
+    markAsRead,
+    markAllAsRead,
+  };
+}

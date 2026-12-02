@@ -1,0 +1,203 @@
+from rest_framework import serializers
+from django.contrib.auth import authenticate
+from .models import User, Follow, FollowRequest
+
+class UserSummarySerializer(serializers.ModelSerializer):
+    is_following = serializers.SerializerMethodField()
+    follows_you = serializers.SerializerMethodField()
+    has_requested_follow = serializers.SerializerMethodField()
+    is_self = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            'id', 'username', 'email', 'display_name', 'bio', 'avatar',
+            'is_verified', 'is_private', 'is_following', 'follows_you',
+            'has_requested_follow', 'is_self'
+        ]
+
+    def get_is_following(self, obj):
+        if 'following_author_ids' in self.context:
+            return obj.id in self.context['following_author_ids']
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return Follow.objects.filter(follower=request.user, following=obj).exists()
+
+    def get_follows_you(self, obj):
+        if 'follower_author_ids' in self.context:
+            return obj.id in self.context['follower_author_ids']
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated or request.user.id == obj.id:
+            return False
+        return Follow.objects.filter(follower=obj, following=request.user).exists()
+
+    def get_has_requested_follow(self, obj):
+        if not obj.is_private:
+            return False
+        if 'requested_author_ids' in self.context:
+            return obj.id in self.context['requested_author_ids']
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated or request.user.id == obj.id:
+            return False
+        return FollowRequest.objects.filter(requester=request.user, target=obj).exists()
+
+    def get_is_self(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return request.user.id == obj.id
+
+class FollowRequestSerializer(serializers.ModelSerializer):
+    requester = UserSummarySerializer(read_only=True)
+    class Meta:
+        model = FollowRequest
+        fields = ['id', 'requester', 'created_at']
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    is_following = serializers.SerializerMethodField()
+    is_self = serializers.SerializerMethodField()
+    has_requested_follow = serializers.SerializerMethodField()
+    can_view_posts = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            'id', 'username', 'email', 'display_name', 'bio',
+            'avatar', 'banner_image', 'website', 'location', 'date_of_birth',
+            'preferred_language', 'timezone',
+            'is_verified', 'is_private', 'follower_count', 'following_count',
+            'post_count', 'created_at', 'is_following', 'is_self',
+            'has_requested_follow', 'can_view_posts'
+        ]
+        read_only_fields = ['id', 'email', 'follower_count', 'following_count', 'post_count', 'created_at']
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'copy'):
+            mutable = data.copy()
+        else:
+            mutable = dict(data)
+        if mutable.get('date_of_birth') == '':
+            mutable['date_of_birth'] = None
+        return super().to_internal_value(mutable)
+
+    def update(self, instance, validated_data):
+        request = self.context.get('request')
+        if request:
+            if str(request.data.get('remove_banner', '')).lower() == 'true':
+                instance.banner_image = None
+            if str(request.data.get('remove_avatar', '')).lower() == 'true':
+                instance.avatar = None
+        return super().update(instance, validated_data)
+
+    def get_is_following(self, obj):
+        if 'following_author_ids' in self.context:
+            return obj.id in self.context['following_author_ids']
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return Follow.objects.filter(follower=request.user, following=obj).exists()
+
+    def get_is_self(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return request.user.id == obj.id
+
+    def get_has_requested_follow(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user.is_authenticated:
+            return False
+        return FollowRequest.objects.filter(requester=request.user, target=obj).exists()
+
+    def get_can_view_posts(self, obj):
+        request = self.context.get('request')
+        if not obj.is_private:
+            return True
+        if not request or not request.user.is_authenticated:
+            return False
+        if request.user.id == obj.id:
+            return True
+        return Follow.objects.filter(follower=request.user, following=obj).exists()
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, min_length=8)
+    password_confirm = serializers.CharField(write_only=True)
+
+    class Meta:
+        model = User
+        fields = ['username', 'email', 'display_name', 'password', 'password_confirm']
+
+    def validate(self, attrs):
+        if attrs['password'] != attrs['password_confirm']:
+            raise serializers.ValidationError({"password_confirm": "Passwords do not match."})
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop('password_confirm')
+        user = User.objects.create_user(
+            username=validated_data['username'].lower().strip(),
+            email=validated_data['email'].lower().strip(),
+            password=validated_data['password'],
+            display_name=validated_data.get('display_name', '').strip() or validated_data['username'].strip()
+        )
+        return user
+
+
+class LoginSerializer(serializers.Serializer):
+    username_or_email = serializers.CharField(required=False)
+    username = serializers.CharField(required=False)
+    email = serializers.CharField(required=False)
+    password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        login_input = attrs.get('username_or_email') or attrs.get('username') or attrs.get('email')
+        if not login_input:
+            raise serializers.ValidationError("Username or email is required.")
+        login_input = str(login_input).strip()
+        password = attrs.get('password')
+
+        user = None
+        if '@' in login_input:
+            user_obj = User.objects.filter(email__iexact=login_input).first()
+            if user_obj:
+                user = authenticate(username=user_obj.username, password=password)
+        else:
+            user_obj = User.objects.filter(username__iexact=login_input).first()
+            if user_obj:
+                user = authenticate(username=user_obj.username, password=password)
+            else:
+                user = authenticate(username=login_input, password=password)
+
+        if not user:
+            raise serializers.ValidationError("Invalid credentials provided.")
+        if not user.is_active:
+            raise serializers.ValidationError("Account is inactive.")
+
+        attrs['user'] = user
+        return attrs
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    old_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, min_length=8)
+    new_password_confirm = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        if attrs['new_password'] != attrs['new_password_confirm']:
+            raise serializers.ValidationError({"new_password_confirm": "New passwords do not match."})
+        return attrs
+
+
+class FollowSerializer(serializers.ModelSerializer):
+    user = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Follow
+        fields = ['id', 'user', 'created_at']
+
+    def get_user(self, obj):
+        target = self.context.get('target', 'following')
+        user = obj.following if target == 'following' else obj.follower
+        return UserSummarySerializer(user, context=self.context).data

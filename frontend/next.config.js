@@ -1,0 +1,37 @@
+/** @type {import('next').NextConfig} */
+const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:8000';
+
+const nextConfig = {
+  reactStrictMode: true,
+  skipTrailingSlashRedirect: true,
+  images: {
+    remotePatterns: [
+      { protocol: 'http', hostname: 'localhost' },
+      { protocol: 'http', hostname: '127.0.0.1' },
+      { protocol: 'https', hostname: '**.nexus.app' },
+      { protocol: 'https', hostname: 'avatars.githubusercontent.com' },
+      { protocol: 'https', hostname: 'lh3.googleusercontent.com' },
+      { protocol: 'https', hostname: 'res.cloudinary.com' },
+      { protocol: 'https', hostname: 'images.unsplash.com' },
+    ],
+    dangerouslyAllowSVG: true,
+  },
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*/',
+        destination: `${BACKEND_URL}/api/:path*/`,
+      },
+      {
+        source: '/api/:path*',
+        destination: `${BACKEND_URL}/api/:path*/`,
+      },
+      {
+        source: '/media/:path*',
+        destination: `${BACKEND_URL}/media/:path*`,
+      },
+    ];
+  },
+};
+
+module.exports = nextConfig;

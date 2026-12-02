@@ -1,0 +1,41 @@
+# Environments and Secrets
+.env
+.env.local
+*.env
+*.env.*
+!*.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+.pytest_cache/
+*.sqlite3
+
+# Node & Next.js
+node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+.npm
+
+# Media & Uploads
+media/
+uploads/
+backups/
+
+# Celery & Scratch
+.celery_broker/
+celerybeat-schedule*
+scratch/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

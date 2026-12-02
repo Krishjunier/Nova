@@ -1,0 +1,47 @@
+version: "3.9"
+
+services:
+  postgres_test:
+    image: postgres:16-alpine
+    container_name: nexus_postgres_test
+    environment:
+      POSTGRES_DB: nexus_test
+      POSTGRES_USER: nexus_test
+      POSTGRES_PASSWORD: nexus_test_secret
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis_test:
+    image: redis:7-alpine
+    container_name: nexus_redis_test
+    ports:
+      - "6380:6379"
+    tmpfs:
+      - /data
+
+  backend_test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nexus_backend_test
+    environment:
+      - DJANGO_SETTINGS_MODULE=config.settings.test
+      - DATABASE_URL=postgresql://nexus_test:nexus_test_secret@postgres_test:5432/nexus_test
+      - REDIS_URL=redis://redis_test:6379/0
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres_test:
+        condition: service_healthy
+      redis_test:
+        condition: service_started
+    command: >
+      sh -c "python manage.py migrate &&
+             pytest tests/ -v --tb=short --cov=apps --cov-report=term-missing"

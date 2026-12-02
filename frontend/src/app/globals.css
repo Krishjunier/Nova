@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 4%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 4%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 4%;
+    --primary: 251 100% 64%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 96%;
+    --muted-foreground: 240 4% 46%;
+    --accent: 251 100% 96%;
+    --accent-foreground: 251 100% 64%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 251 100% 64%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 240 20% 5%;
+    --foreground: 240 20% 98%;
+    --card: 240 17% 8%;
+    --card-foreground: 240 20% 98%;
+    --popover: 240 17% 8%;
+    --popover-foreground: 240 20% 98%;
+    --primary: 251 100% 72%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 14% 13%;
+    --secondary-foreground: 240 20% 98%;
+    --muted: 240 14% 13%;
+    --muted-foreground: 240 9% 60%;
+    --accent: 240 14% 15%;
+    --accent-foreground: 251 100% 72%;
+    --destructive: 0 63% 31%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 16% 18%;
+    --input: 240 16% 18%;
+    --ring: 251 100% 72%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-muted-foreground/20 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-muted-foreground/40;
+}
