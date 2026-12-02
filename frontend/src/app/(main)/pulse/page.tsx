@@ -913,11 +913,16 @@ export default function NexusPulsePage() {
                 {[
                   { label: 'Total Articles Collected', value: healthData.total_articles ?? 0 },
                   { label: 'Published Last 24h', value: healthData.articles_today ?? 0 },
+                  { label: 'Ingested Last Hour', value: healthData.articles_ingested_last_hour ?? 0 },
+                  { label: 'Fresh (<= 15 min)', value: healthData.stories_within_15_min ?? 0 },
                   { label: 'Countries Covered', value: healthData.countries_covered ?? 0 },
                   { label: 'Supported Languages', value: healthData.supported_languages_count ?? 12 },
                   { label: 'Translated Languages', value: healthData.languages_count ?? 0 },
                   { label: 'Breaking Stories', value: healthData.breaking_stories_detected ?? 0 },
-                  { label: 'Duplicates Removed', value: healthData.duplicates_removed ?? 0 },
+                  {
+                    label: 'Duplicates Removed',
+                    value: `${healthData.duplicates_removed ?? 0} (${healthData.duplicate_detection_rate_pct ?? 0}%)`,
+                  },
                   {
                     label: 'Avg News Freshness',
                     value: `${healthData.avg_freshness_minutes ?? 0} min`,
@@ -927,16 +932,8 @@ export default function NexusPulsePage() {
                     value: `${healthData.translation_metrics?.success_rate_pct ?? 100}%`,
                   },
                   {
-                    label: 'Translation Failure Rate',
-                    value: `${healthData.translation_metrics?.failure_rate_pct ?? 0}%`,
-                  },
-                  {
-                    label: 'Avg Translation Latency',
-                    value: `${healthData.translation_metrics?.avg_latency_ms ?? 0} ms`,
-                  },
-                  {
-                    label: 'Daily Tokens / Cost',
-                    value: `${healthData.translation_metrics?.daily_tokens ?? 0} ($${healthData.translation_metrics?.daily_cost_usd ?? 0})`,
+                    label: 'Translation Backlog',
+                    value: healthData.translation_queue_backlog ?? 0,
                   },
                 ].map((kpi) => (
                   <div

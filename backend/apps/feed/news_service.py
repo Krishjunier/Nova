@@ -179,11 +179,14 @@ def ingest_global_news() -> dict:
     """
     Execute the full global news intelligence pipeline:
     Provider Collection -> Normalization & SSRF check -> Country/Category/Language ->
-    Deduplication -> Story Clustering & Corroboration -> Summarization -> Storage.
+    Deduplication (URL + same-publisher headline/time proximity) ->
+    Story Clustering & Related Coverage -> Summarization -> Storage.
     """
+    t0 = time.perf_counter()
     raw_items = collect_all_providers()
     ingested_count = 0
     deduped_count = 0
+    duplicate_candidates = 0
     touched_articles: list[GlobalNewsArticle] = []
     now = datetime.now(timezone.utc)
 
@@ -198,10 +201,29 @@ def ingest_global_news() -> dict:
             continue
 
         if GlobalNewsArticle.objects.filter(url_hash=url_hash).exists():
+            duplicate_candidates += 1
             deduped_count += 1
             continue
 
         headline_hash = _hash_str(headline.lower())
+        source_name = sanitize_text(item.get("source_name") or "Global Wire", max_len=140)
+        pub_at = item.get("published_at") or now
+        if pub_at.tzinfo is None:
+            pub_at = pub_at.replace(tzinfo=timezone.utc)
+
+        # Same-publisher + same-headline within ±24h deduplication (prevents syndicated mirror duplicates)
+        window_start = pub_at - timedelta(hours=24)
+        window_end = pub_at + timedelta(hours=24)
+        if GlobalNewsArticle.objects.filter(
+            headline_hash=headline_hash,
+            source_name__iexact=source_name,
+            published_at__gte=window_start,
+            published_at__lte=window_end,
+        ).exists():
+            duplicate_candidates += 1
+            deduped_count += 1
+            continue
+
         cluster_id = _compute_cluster_id(headline)
         combined_text = f"{headline} {item.get('summary_hint', '')}"
 
@@ -212,14 +234,15 @@ def ingest_global_news() -> dict:
             combined_text, item.get("category_hint", "")
         )
 
-        pub_at = item.get("published_at") or now
-        if pub_at.tzinfo is None:
-            pub_at = pub_at.replace(tzinfo=timezone.utc)
         age_hours = max(0.0, (now - pub_at).total_seconds() / 3600.0)
 
-        # Story clustering & corroboration across independent publishers
-        siblings = list(GlobalNewsArticle.objects.filter(cluster_id=cluster_id))
-        source_name = sanitize_text(item.get("source_name") or "Global Wire", max_len=140)
+        # Story clustering & corroboration across independent publishers (within ±48h)
+        siblings = list(
+            GlobalNewsArticle.objects.filter(
+                cluster_id=cluster_id,
+                published_at__gte=pub_at - timedelta(hours=48),
+            )
+        )
         other_publishers = sorted(
             {s.source_name for s in siblings if s.source_name.lower() != source_name.lower()}
         )
@@ -284,17 +307,47 @@ def ingest_global_news() -> dict:
         _bump_cache_version()
         _sync_to_mongodb(touched_articles)
 
-    ing_metrics = dict(cache.get("nexus_ai_pulse:ingest_metrics") or {"duplicates_removed": 0, "last_successful_ingestion": None})
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    providers_health = credential_manager.get_health_summary()
+    ing_metrics = dict(
+        cache.get("nexus_ai_pulse:ingest_metrics")
+        or {
+            "duplicate_candidates_detected": 0,
+            "duplicates_removed": 0,
+            "articles_retained": 0,
+            "last_successful_ingestion": None,
+            "last_processing_latency_ms": 0.0,
+            "provider_runs": {},
+        }
+    )
+    ing_metrics["duplicate_candidates_detected"] = ing_metrics.get("duplicate_candidates_detected", 0) + duplicate_candidates
     ing_metrics["duplicates_removed"] = ing_metrics.get("duplicates_removed", 0) + deduped_count
+    ing_metrics["articles_retained"] = ing_metrics.get("articles_retained", 0) + ingested_count
     ing_metrics["last_successful_ingestion"] = datetime.now(timezone.utc).isoformat()
+    ing_metrics["last_processing_latency_ms"] = elapsed_ms
+
+    p_runs = dict(ing_metrics.get("provider_runs") or {})
+    for pname, pinfo in providers_health.items():
+        st = pinfo.get("status")
+        if st in ("ok", "error"):
+            entry = dict(p_runs.get(pname) or {"success": 0, "failure": 0})
+            if st == "ok":
+                entry["success"] += 1
+            else:
+                entry["failure"] += 1
+            total_p = entry["success"] + entry["failure"]
+            entry["success_rate_pct"] = round((entry["success"] / total_p) * 100, 1) if total_p else 100.0
+            p_runs[pname] = entry
+    ing_metrics["provider_runs"] = p_runs
     cache.set("nexus_ai_pulse:ingest_metrics", ing_metrics, timeout=None)
 
     return {
         "fetched": len(raw_items),
         "ingested": ingested_count,
         "deduped": deduped_count,
+        "processing_latency_ms": elapsed_ms,
         "total_articles": GlobalNewsArticle.objects.count(),
-        "providers": credential_manager.get_health_summary(),
+        "providers": providers_health,
     }
 
 
@@ -1137,22 +1190,39 @@ def get_intelligence_dashboard(task_metrics: dict) -> dict:
     tr_metrics = get_translation_metrics()
     completed_art_count = NewsTranslation.objects.filter(translation_status="completed").values("article_id").distinct().count()
 
+    one_hour_ago = now - timedelta(hours=1)
+    fifteen_min_ago = now - timedelta(minutes=15)
+    articles_ingested_last_hour = GlobalNewsArticle.objects.filter(ingested_at__gte=one_hour_ago).count()
+    articles_published_last_hour = GlobalNewsArticle.objects.filter(published_at__gte=one_hour_ago).count()
+    stories_within_15_min = GlobalNewsArticle.objects.filter(published_at__gte=fifteen_min_ago).count()
+
+    dups = int(ing_metrics.get("duplicates_removed", 0))
+    retained = int(ing_metrics.get("articles_retained", 0))
+    dup_rate = round((dups / (dups + retained)) * 100, 1) if (dups + retained) > 0 else 0.0
+
     return {
         "total_articles": total_articles,
         "articles_today": articles_today,
+        "articles_ingested_last_hour": articles_ingested_last_hour,
+        "articles_published_last_hour": articles_published_last_hour,
+        "stories_within_15_min": stories_within_15_min,
         "countries_covered": len(distinct_countries),
         "country_codes": sorted(distinct_countries),
         "supported_languages_count": len(LANGUAGES),
         "languages_available": available_languages,
         "languages_count": len(translated_langs),
         "translation_coverage_pct": round((completed_art_count / total_articles) * 100, 1) if total_articles else 0.0,
+        "translation_queue_backlog": tr_metrics.get("pending_translations", 0),
         "breaking_stories_detected": breaking_stories,
-        "duplicates_removed": ing_metrics.get("duplicates_removed", 0),
+        "duplicates_removed": dups,
+        "duplicate_detection_rate_pct": dup_rate,
+        "processing_latency_ms": ing_metrics.get("last_processing_latency_ms", 0.0),
         "last_successful_ingestion": ing_metrics.get("last_successful_ingestion"),
         "avg_freshness_minutes": avg_freshness_min,
         "freshest_article_minutes": freshest_min,
         "translation_metrics": tr_metrics,
         "providers": credential_manager.get_health_summary(),
+        "provider_runs": ing_metrics.get("provider_runs", {}),
         "celery_task_failures": celery_failures,
         "celery_queues": ["breaking", "ingest", "briefing", "translation"],
         "task_metrics": task_metrics or {},
