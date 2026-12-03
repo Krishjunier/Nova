@@ -188,6 +188,9 @@ CELERY_TASK_ROUTES = {
     'apps.feed.tasks.recluster_and_classify': {'queue': 'ingest'},
     'apps.feed.tasks.refresh_trending_news': {'queue': 'ingest'},
     'apps.feed.tasks.refresh_category_country_feeds': {'queue': 'ingest'},
+    'apps.feed.tasks.ingest_sports_intelligence': {'queue': 'ingest'},
+    'apps.feed.tasks.ingest_weather_intelligence': {'queue': 'ingest'},
+    'apps.feed.tasks.ingest_video_intelligence': {'queue': 'ingest'},
     'apps.feed.tasks.generate_scheduled_briefing': {'queue': 'briefing'},
     'apps.feed.tasks.translate_articles': {'queue': 'translation'},
 }
@@ -215,6 +218,18 @@ CELERY_BEAT_SCHEDULE = {
     'pulse-cache-refresh-1h': {
         'task': 'apps.feed.tasks.refresh_category_country_feeds',
         'schedule': 3600.0,
+    },
+    'pulse-sports-live-2m': {
+        'task': 'apps.feed.tasks.ingest_sports_intelligence',
+        'schedule': 120.0,
+    },
+    'pulse-weather-30m': {
+        'task': 'apps.feed.tasks.ingest_weather_intelligence',
+        'schedule': 1800.0,
+    },
+    'pulse-videos-15m': {
+        'task': 'apps.feed.tasks.ingest_video_intelligence',
+        'schedule': 900.0,
     },
     # 6:00 AM IST = 00:30 UTC
     'pulse-briefing-morning-ist': {

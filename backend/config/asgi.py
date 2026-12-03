@@ -10,12 +10,14 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings.dev')
 django_asgi_app = get_asgi_application()
 
 # Import websocket consumer lazily after django is initialized
+from apps.feed.consumers import PulseArticleConsumer
 from apps.messaging.consumers import DirectMessageConsumer
 from apps.notifications.consumers import NotificationConsumer
 
 websocket_urlpatterns = [
     re_path(r'^ws/dm/(?P<conversation_id>[^/]+)/$', DirectMessageConsumer.as_asgi()),
     re_path(r'^ws/notifications/$', NotificationConsumer.as_asgi()),
+    re_path(r'^ws/pulse/article/(?P<article_id>[^/]+)/$', PulseArticleConsumer.as_asgi()),
 ]
 
 _ws_allowed_origins = list(set(

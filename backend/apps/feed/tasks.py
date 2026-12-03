@@ -12,8 +12,14 @@ from celery import shared_task
 from django.core.cache import cache
 
 from .news_service import (
+    backfill_missing_images,
+    backfill_missing_summaries,
     generate_and_store_scheduled_briefing,
+    get_global_news_overview,
     ingest_global_news,
+    ingest_sports_intelligence,
+    ingest_video_intelligence,
+    ingest_weather_intelligence,
     recluster_recent_stories,
     refresh_common_news_cache,
 )
@@ -85,7 +91,12 @@ def task_ingest_breaking_news():
     max_retries=3,
 )
 def task_ingest_global_news():
-    return _run_with_lock("ingest_global_news", 540, ingest_global_news)
+    def _ingest_and_summarize():
+        stats = ingest_global_news()
+        if stats.get("ingested", 0) > 0:
+            get_global_news_overview(force_refresh=True)
+        return stats
+    return _run_with_lock("ingest_global_news", 540, _ingest_and_summarize)
 
 
 @shared_task(
@@ -111,6 +122,30 @@ def task_refresh_trending_news():
         "refresh_trending_news",
         1200,
         lambda: recluster_recent_stories(refresh_trending_only=True),
+    )
+
+
+@shared_task(
+    name="apps.feed.tasks.backfill_missing_images",
+    acks_late=True,
+)
+def task_backfill_missing_images(batch_size: int = 20):
+    return _run_with_lock(
+        "backfill_missing_images",
+        600,
+        lambda: backfill_missing_images(batch_size=batch_size),
+    )
+
+
+@shared_task(
+    name="apps.feed.tasks.backfill_missing_summaries",
+    acks_late=True,
+)
+def task_backfill_missing_summaries(batch_size: int = 30):
+    return _run_with_lock(
+        "backfill_missing_summaries",
+        600,
+        lambda: backfill_missing_summaries(batch_size=batch_size),
     )
 
 
@@ -160,3 +195,36 @@ def task_translate_articles(article_ids: list[str], target_lang: str):
         if tr and tr.translation_status == "completed":
             translated += 1
     return {"translated": translated, "language": target_lang}
+
+
+@shared_task(
+    name="apps.feed.tasks.ingest_sports_intelligence",
+    acks_late=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=2,
+)
+def task_ingest_sports_intelligence():
+    return _run_with_lock("ingest_sports_intelligence", 110, ingest_sports_intelligence)
+
+
+@shared_task(
+    name="apps.feed.tasks.ingest_weather_intelligence",
+    acks_late=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=2,
+)
+def task_ingest_weather_intelligence():
+    return _run_with_lock("ingest_weather_intelligence", 900, ingest_weather_intelligence)
+
+
+@shared_task(
+    name="apps.feed.tasks.ingest_video_intelligence",
+    acks_late=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=2,
+)
+def task_ingest_video_intelligence():
+    return _run_with_lock("ingest_video_intelligence", 600, ingest_video_intelligence)
