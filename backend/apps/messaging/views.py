@@ -20,6 +20,7 @@ from .mongodb_client import (
     rsvp_event,
     add_reaction,
     get_pending_requests_count,
+    get_unread_count,
     accept_conversation_request,
     delete_conversation,
     mark_messages_delivered,
@@ -34,15 +35,17 @@ def format_participant(username: str):
             'username': user_obj.username,
             'display_name': user_obj.display_name or user_obj.username,
             'avatar': user_obj.avatar.url if user_obj.avatar else None,
+            'is_online': is_user_online(user_obj.username),
         }
     return {
         'id': username,
         'username': username,
         'display_name': username.capitalize(),
         'avatar': None,
+        'is_online': False,
     }
 
-def format_conversation(conv_doc):
+def format_conversation(conv_doc, viewer_username: str = ''):
     participants = conv_doc.get('participants', [])
     formatted_participants = []
     for p in participants:
@@ -50,18 +53,29 @@ def format_conversation(conv_doc):
             'id': p,
             'user': format_participant(p),
         })
-    
+    conv_id = conv_doc.get('id', str(conv_doc.get('_id')))
+    unread_count = get_unread_count(conv_id, viewer_username) if viewer_username else 0
+
     return {
-        'id': conv_doc.get('id', str(conv_doc.get('_id'))),
+        'id': conv_id,
         'participants': formatted_participants,
         'status': conv_doc.get('status', 'active'),
         'requested_by': conv_doc.get('requested_by'),
         'accepted_at': conv_doc.get('accepted_at'),
         'last_message': conv_doc.get('last_message'),
-        'unread_count': 0,
+        'unread_count': unread_count,
         'created_at': conv_doc.get('created_at'),
         'updated_at': conv_doc.get('updated_at'),
     }
+
+
+def _is_conv_member(conv: dict, user) -> bool:
+    participants = [str(p).lower() for p in conv.get('participants', [])]
+    participant_ids = [str(pid) for pid in conv.get('participant_ids', [])]
+    return (
+        user.username.lower() in participants
+        or str(user.id) in participant_ids
+    )
 
 
 class ConversationListCreateView(views.APIView):
@@ -69,8 +83,12 @@ class ConversationListCreateView(views.APIView):
 
     def get(self, request):
         filter_type = request.query_params.get('filter', 'inbox')
-        convs = list_conversations(request.user.username, filter_type=filter_type)
-        return Response([format_conversation(c) for c in convs])
+        convs = list_conversations(
+            request.user.username,
+            filter_type=filter_type,
+            user_id=str(request.user.id),
+        )
+        return Response([format_conversation(c, viewer_username=request.user.username) for c in convs])
 
     def post(self, request):
         sender_username = request.user.username
@@ -143,19 +161,18 @@ class ConversationDetailView(views.APIView):
         if not conv:
             return Response({'error': 'Conversation not found.'}, status=status.HTTP_404_NOT_FOUND)
         
-        # Enforce conversation membership
-        participants = [p.lower() for p in conv.get('participants', [])]
-        if request.user.username.lower() not in participants:
+        # Enforce conversation membership (canonical UUID or username)
+        if not _is_conv_member(conv, request.user):
             return Response({'error': 'You do not have access to this conversation.'}, status=status.HTTP_403_FORBIDDEN)
 
-        return Response(format_conversation(conv))
+        return Response(format_conversation(conv, viewer_username=request.user.username))
 
 
 class ConversationRequestsCountView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        count = get_pending_requests_count(request.user.username)
+        count = get_pending_requests_count(request.user.username, user_id=str(request.user.id))
         return Response({'count': count})
 
 
@@ -179,7 +196,7 @@ class ConversationAcceptView(views.APIView):
             return Response({'error': 'You cannot accept your own message request.'}, status=status.HTTP_400_BAD_REQUEST)
 
         updated_conv = accept_conversation_request(str(pk), request.user.username)
-        return Response(format_conversation(updated_conv), status=status.HTTP_200_OK)
+        return Response(format_conversation(updated_conv, viewer_username=request.user.username), status=status.HTTP_200_OK)
 
 
 class ConversationRejectView(views.APIView):
@@ -190,8 +207,8 @@ class ConversationRejectView(views.APIView):
         if not conv:
             return Response({'error': 'Conversation not found.'}, status=status.HTTP_404_NOT_FOUND)
         
-        participants = [p.lower() for p in conv.get('participants', [])]
-        if request.user.username.lower() not in participants:
+        # Enforce conversation membership
+        if not _is_conv_member(conv, request.user):
             return Response({'error': 'You do not have access to this conversation.'}, status=status.HTTP_403_FORBIDDEN)
         
         delete_conversation(str(pk))
@@ -206,8 +223,8 @@ class ConversationBlockView(views.APIView):
         if not conv:
             return Response({'error': 'Conversation not found.'}, status=status.HTTP_404_NOT_FOUND)
         
-        participants = [p.lower() for p in conv.get('participants', [])]
-        if request.user.username.lower() not in participants:
+        # Enforce conversation membership
+        if not _is_conv_member(conv, request.user):
             return Response({'error': 'You do not have access to this conversation.'}, status=status.HTTP_403_FORBIDDEN)
         
         other_name = next((p for p in conv.get('participants', []) if p.lower() != request.user.username.lower()), None)
@@ -229,8 +246,7 @@ class MessageListCreateView(views.APIView):
             return Response({'error': 'Conversation not found.'}, status=status.HTTP_404_NOT_FOUND)
         
         # Enforce conversation membership
-        participants = [p.lower() for p in conv.get('participants', [])]
-        if request.user.username.lower() not in participants:
+        if not _is_conv_member(conv, request.user):
             return Response({'error': 'You do not have access to this conversation.'}, status=status.HTTP_403_FORBIDDEN)
 
         messages = get_messages(
@@ -247,8 +263,7 @@ class MessageListCreateView(views.APIView):
             return Response({'error': 'Conversation not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         # Enforce conversation membership
-        participants = [p.lower() for p in conv.get('participants', [])]
-        if request.user.username.lower() not in participants:
+        if not _is_conv_member(conv, request.user):
             return Response({'error': 'You do not have access to this conversation.'}, status=status.HTTP_403_FORBIDDEN)
 
         # Check block restrictions between participants & online delivery status

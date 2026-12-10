@@ -51,18 +51,53 @@ function formatDateSeparator(dateStr: string): string {
 export function MessagesWorkspace({ activeConversationId }: MessagesWorkspaceProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user } = useAuthStore();
+  const { user, isLoading: authLoading } = useAuthStore();
   const { t } = useI18n();
 
   const [activeTab, setActiveTab] = useState<'inbox' | 'requests'>('inbox');
   const [searchQuery, setSearchQuery] = useState('');
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [recipient, setRecipient] = useState('');
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [userSearchResults, setUserSearchResults] = useState<any[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState(false);
   const [initialMsg, setInitialMsg] = useState('');
   const [startError, setStartError] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
 
   const convId = activeConversationId || '';
+
+  useEffect(() => {
+    if (!newChatOpen) return;
+    const q = userSearchQuery.trim();
+    if (!q) {
+      setUserSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsSearchingUsers(true);
+      try {
+        const res = await api.get('/api/search/', { params: { q, type: 'users' } });
+        const users = Array.isArray(res.data?.users) ? res.data.users : [];
+        if (!cancelled) {
+          setUserSearchResults(
+            users.filter(
+              (u: any) => u.username?.toLowerCase() !== user?.username?.toLowerCase()
+            )
+          );
+        }
+      } catch {
+        if (!cancelled) setUserSearchResults([]);
+      } finally {
+        if (!cancelled) setIsSearchingUsers(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [newChatOpen, userSearchQuery, user?.username]);
 
   // Pending requests count badge
   const { data: countData } = useQuery({
@@ -71,6 +106,7 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
       const res = await api.get('/api/messaging/requests/count/');
       return res.data;
     },
+    enabled: Boolean(user),
     refetchInterval: 15000,
     retry: 1,
   });
@@ -82,6 +118,7 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
     data: conversations,
     isLoading: convsLoading,
     isError: convsError,
+    error: convsErrorObj,
     refetch: refetchConvs,
   } = useQuery({
     queryKey: ['conversations', activeTab],
@@ -89,25 +126,9 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
       const res = await api.get(`/api/messaging/conversations/?filter=${activeTab}`);
       return res.data;
     },
+    enabled: Boolean(user),
     retry: 1,
   });
-
-  const filteredConversations = useMemo(() => {
-    const list = Array.isArray(conversations) ? conversations : [];
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((conv: any) => {
-      const currentUsername = user?.username?.toLowerCase() || '';
-      const other =
-        conv.participants?.find(
-          (p: any) => p.user?.username?.toLowerCase() !== currentUsername
-        )?.user || conv.participants?.[0]?.user;
-      const hay = `${other?.display_name || ''} ${other?.username || ''} ${
-        conv.last_message?.content || ''
-      }`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [conversations, searchQuery, user?.username]);
 
   const handleStartChat = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -185,6 +206,70 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
     enabled: !!convId,
     retry: 1,
   });
+
+  const filteredConversations = useMemo(() => {
+    const baseList = Array.isArray(conversations) ? [...conversations] : [];
+
+    // Synchronize active conversation detail & latest message preview into sidebar
+    if (convData && convData.id) {
+      const isPendingForMe =
+        convData.status === 'pending_request' &&
+        convData.requested_by?.toLowerCase() !== user?.username?.toLowerCase();
+      const belongsInActiveTab =
+        (activeTab === 'requests' && isPendingForMe) ||
+        (activeTab === 'inbox' && !isPendingForMe);
+
+      if (belongsInActiveTab) {
+        const latestMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+        const syncedLastMsg = latestMsg
+          ? {
+              content: latestMsg.content || `[${latestMsg.type || 'Attachment'}]`,
+              type: latestMsg.type || 'text',
+              sender: latestMsg.sender ? { username: latestMsg.sender.username } : undefined,
+              sender_username: latestMsg.sender?.username,
+              created_at: latestMsg.created_at,
+            }
+          : convData.last_message;
+        const syncedUpdatedAt = syncedLastMsg?.created_at || convData.updated_at;
+
+        const idx = baseList.findIndex((c: any) => c.id === convData.id);
+        if (idx >= 0) {
+          baseList[idx] = {
+            ...baseList[idx],
+            ...convData,
+            last_message: syncedLastMsg,
+            updated_at: syncedUpdatedAt,
+          };
+        } else if (!convsLoading) {
+          baseList.unshift({
+            ...convData,
+            last_message: syncedLastMsg,
+            updated_at: syncedUpdatedAt,
+          });
+        }
+      }
+    }
+
+    baseList.sort((a: any, b: any) => {
+      const ta = new Date(a.last_message?.created_at || a.updated_at || a.created_at || 0).getTime();
+      const tb = new Date(b.last_message?.created_at || b.updated_at || b.created_at || 0).getTime();
+      return tb - ta;
+    });
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return baseList;
+    return baseList.filter((conv: any) => {
+      const currentUsername = user?.username?.toLowerCase() || '';
+      const other =
+        conv.participants?.find(
+          (p: any) => p.user?.username?.toLowerCase() !== currentUsername
+        )?.user || conv.participants?.[0]?.user;
+      const hay = `${other?.display_name || ''} ${other?.username || ''} ${
+        conv.last_message?.content || ''
+      }`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [conversations, convData, messages, activeTab, convsLoading, searchQuery, user?.username]);
 
   const otherParticipant = convData?.participants?.find(
     (p: any) => p.user?.username?.toLowerCase() !== user?.username?.toLowerCase()
@@ -449,15 +534,38 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
 
         {/* Conversation List */}
         <div className="flex-1 overflow-y-auto divide-y divide-border/40">
-          {convsLoading ? (
-            <div className="flex flex-col items-center justify-center py-16 gap-2">
-              <Loader2 className="w-5 h-5 animate-spin text-primary" />
-              <span className="text-xs text-muted-foreground">Loading conversations...</span>
+          {authLoading || (Boolean(user) && convsLoading) ? (
+            <div className="divide-y divide-border/40" aria-label="Loading conversations">
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div key={idx} className="px-4 py-3.5 flex items-center gap-3 animate-pulse">
+                  <div className="w-10 h-10 rounded-full bg-secondary shrink-0" />
+                  <div className="flex-1 space-y-2 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-3.5 w-28 rounded bg-secondary" />
+                      <div className="h-3 w-10 rounded bg-secondary/70" />
+                    </div>
+                    <div className="h-3 w-44 rounded bg-secondary/70" />
+                  </div>
+                </div>
+              ))}
             </div>
-          ) : convsError ? (
+          ) : !user ? (
             <div className="p-6 text-center space-y-3">
               <p className="text-xs text-muted-foreground">
-                Unable to load conversations right now.
+                Sign in to view your conversations.
+              </p>
+              <Link href="/login">
+                <Button size="sm" className="rounded-full text-xs cursor-pointer">
+                  Sign In
+                </Button>
+              </Link>
+            </div>
+          ) : convsError && filteredConversations.length === 0 ? (
+            <div className="p-6 text-center space-y-3">
+              <p className="text-xs text-destructive font-medium">
+                {(convsErrorObj as any)?.response?.data?.detail ||
+                  (convsErrorObj as any)?.response?.data?.error ||
+                  'Unable to load conversations right now.'}
               </p>
               <Button
                 type="button"
@@ -484,7 +592,11 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
           ) : (
             <EmptyState
               icon={Mail}
-              title={activeTab === 'requests' ? 'No message requests' : 'Welcome to your inbox!'}
+              title={
+                activeTab === 'requests'
+                  ? 'No message requests'
+                  : 'No conversations yet. Start a new chat.'
+              }
               description={
                 activeTab === 'requests'
                   ? 'When people you do not follow send you messages, they will appear here.'
@@ -495,6 +607,7 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
                 activeTab === 'inbox'
                   ? () => {
                       setStartError(null);
+                      setUserSearchQuery('');
                       setNewChatOpen(true);
                     }
                   : undefined
@@ -888,7 +1001,17 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
       </section>
 
       {/* New Message Dialog */}
-      <Dialog open={newChatOpen} onOpenChange={setNewChatOpen}>
+      <Dialog
+        open={newChatOpen}
+        onOpenChange={(open) => {
+          setNewChatOpen(open);
+          if (!open) {
+            setUserSearchQuery('');
+            setUserSearchResults([]);
+            setStartError(null);
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-md bg-card border-border">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold">New Message</DialogTitle>
@@ -896,10 +1019,63 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
           <form onSubmit={handleStartChat} className="space-y-4 pt-2">
             <div>
               <label className="text-xs font-medium text-muted-foreground">
+                Search NOVA Users
+              </label>
+              <div className="relative mt-1">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  placeholder="Search by name or @username..."
+                  value={userSearchQuery}
+                  onChange={(e) => {
+                    setUserSearchQuery(e.target.value);
+                    setRecipient(e.target.value);
+                  }}
+                  className="pl-8"
+                />
+              </div>
+              {isSearchingUsers && (
+                <p className="text-[11px] text-muted-foreground mt-1.5 flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Searching users...
+                </p>
+              )}
+              {userSearchResults.length > 0 && (
+                <div className="mt-2 max-h-44 overflow-y-auto rounded-lg border border-border divide-y divide-border/50 bg-background">
+                  {userSearchResults.map((u: any) => {
+                    const selected = recipient.toLowerCase() === (u.username || '').toLowerCase();
+                    return (
+                      <button
+                        key={u.id || u.username}
+                        type="button"
+                        onClick={() => {
+                          setRecipient(u.username);
+                          setUserSearchQuery(u.username);
+                        }}
+                        className={`w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                          selected ? 'bg-primary/15' : 'hover:bg-secondary/60'
+                        }`}
+                      >
+                        <UserAvatar user={u} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-foreground truncate">
+                            {u.display_name || u.username}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            @{u.username}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div>
+              <label className="text-xs font-medium text-muted-foreground">
                 Recipient Username
               </label>
               <Input
-                placeholder="Enter username (e.g. alex)"
+                placeholder="Selected or type @username (e.g. alex)"
                 value={recipient}
                 onChange={(e) => setRecipient(e.target.value)}
                 className="mt-1"

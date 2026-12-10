@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 export interface SendMessagePayload {
@@ -14,6 +14,7 @@ export interface SendMessagePayload {
 }
 
 export function useMessages(conversationId: string) {
+  const queryClient = useQueryClient();
   const [messages, setMessages] = useState<any[]>([]);
   const [typingUsers, setTypingUsers] = useState<{ [username: string]: boolean }>({});
   const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
@@ -81,6 +82,9 @@ export function useMessages(conversationId: string) {
                 [data.sender.username.toLowerCase()]: false,
               }));
             }
+            queryClient.invalidateQueries({ queryKey: ['conversations'] });
+            queryClient.invalidateQueries({ queryKey: ['conversation', conversationId] });
+            queryClient.invalidateQueries({ queryKey: ['message-requests-count'] });
           }
 
           // 2. Typing event
@@ -219,7 +223,7 @@ export function useMessages(conversationId: string) {
         wsRef.current = null;
       }
     };
-  }, [conversationId]);
+  }, [conversationId, queryClient]);
 
   const sendTyping = useCallback(
     (isTyping: boolean, username: string) => {

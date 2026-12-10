@@ -1579,32 +1579,29 @@ export default function NexusPulsePage() {
                     id={`pulse-article-${article.id}`}
                     key={article.id}
                     onClick={() => router.push(`/pulse/article/${article.id}`)}
-                    className="p-4 hover:bg-secondary/20 transition-colors space-y-3 cursor-pointer"
+                    className="px-3 py-4 sm:p-4 hover:bg-secondary/20 transition-colors cursor-pointer"
                   >
-                    {/* Article Visual (16:9 Genuine Publisher Image or NOVA Branded Fallback) */}
+                    {/* 1. Article Visual (16:9 Genuine Publisher Image or NOVA Branded Fallback) */}
                     <div className="w-full aspect-video overflow-hidden rounded-xl border border-border/60 bg-secondary/40">
                       <NovaNewsImage article={article} />
                     </div>
-                    {/* Country · Category · Timestamp */}
-                    <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
-                      <div className="flex items-center gap-2 font-semibold text-primary uppercase tracking-wide">
-                        <span>
-                          {article.country_flag} {article.country_name}
-                        </span>
-                        <span className="text-muted-foreground">·</span>
-                        <span>
-                          {tCategory(article.category, article.topic || article.category)} · {article.subcategory}
-                        </span>
-                      </div>
-                      <span className="text-muted-foreground">
-                        {formatDistanceToNowStrict(new Date(article.published_at), { addSuffix: true })}
+
+                    {/* 2. Location and Category Metadata */}
+                    <div className="mt-3 flex items-center gap-2 font-semibold text-primary uppercase tracking-wide text-[11px] flex-wrap">
+                      <span>
+                        {article.country_flag} {article.country_name}
+                      </span>
+                      <span className="text-muted-foreground">·</span>
+                      <span>
+                        {tCategory(article.category, article.topic || article.category)}
+                        {article.subcategory ? ` · ${article.subcategory}` : ''}
                       </span>
                     </div>
 
-                    {/* Labels */}
-                    {article.labels && article.labels.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {article.labels.map((lbl) => (
+                    {/* 3. Category & Trending/Breaking Badges */}
+                    {((article.labels && article.labels.length > 0) || article.is_translated || article.translation_status === 'pending') && (
+                      <div className="mt-2 flex items-center gap-2 flex-wrap">
+                        {(article.labels || []).map((lbl) => (
                           <span
                             key={lbl}
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
@@ -1623,10 +1620,31 @@ export default function NexusPulsePage() {
                             {lbl}
                           </span>
                         ))}
+                        {article.is_translated && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setViewOriginalIds((prev) => ({
+                                ...prev,
+                                [article.id]: !prev[article.id],
+                              }));
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 cursor-pointer"
+                          >
+                            <Languages className="w-2.5 h-2.5" />
+                            {Boolean(viewOriginalIds[article.id]) ? t('pulse.view_translated') : t('pulse.view_original')}
+                          </button>
+                        )}
+                        {article.translation_status === 'pending' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                            {t('pulse.translation_unavailable')} ({(article.original_language || 'en').toUpperCase()})
+                          </span>
+                        )}
                       </div>
                     )}
 
-                    {/* Headline & NOVA AI Summary (with View Original toggle & translation status) */}
+                    {/* 4. Headline, 5. Description, 6. Hashtags */}
                     {(() => {
                       const showOriginal = Boolean(viewOriginalIds[article.id]);
                       const displayHeadline =
@@ -1638,40 +1656,15 @@ export default function NexusPulsePage() {
                           ? article.original_summary
                           : article.nova_summary;
                       return (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                              {article.is_translated && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setViewOriginalIds((prev) => ({
-                                      ...prev,
-                                      [article.id]: !prev[article.id],
-                                    }));
-                                  }}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 cursor-pointer"
-                              >
-                                <Languages className="w-2.5 h-2.5" />
-                                {showOriginal ? t('pulse.view_translated') : t('pulse.view_original')}
-                              </button>
-                            )}
-                            {article.translation_status === 'pending' && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                {t('pulse.translation_unavailable')} ({(article.original_language || 'en').toUpperCase()})
-                              </span>
-                            )}
-                          </div>
-                          <h2 className="text-[15px] font-bold text-foreground leading-snug">
+                        <div className="mt-3">
+                          <h2 className="text-[17px] sm:text-[19px] font-bold text-foreground leading-[1.35]">
                             {displayHeadline}
                           </h2>
-                          <div className="space-y-1">
-                            <p className="text-[13px] text-foreground/85 leading-relaxed">
-                              {displaySummary || 'Summary unavailable · Read original article for full details.'}
-                            </p>
-                          </div>
+                          <p className="mt-2 text-[14px] sm:text-[15px] text-foreground/85 leading-[1.6]">
+                            {displaySummary || 'Summary unavailable · Read original article for full details.'}
+                          </p>
                           {article.hashtags && article.hashtags.length > 0 && (
-                            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                            <div className="mt-2 flex items-center gap-2 flex-wrap">
                               {article.hashtags.map((tag) => (
                                 <button
                                   key={tag}
@@ -1691,50 +1684,55 @@ export default function NexusPulsePage() {
                       );
                     })()}
 
-                    {/* Third-party Source Attribution */}
-                    <div className="p-2.5 rounded-xl bg-secondary/40 border border-border/60 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <div className="space-y-0.5">
-                        <p className="text-foreground font-semibold flex items-center gap-1.5 flex-wrap">
-                          <PublisherBadge sourceName={article.source_name} />
-                          <span>Source:</span>
-                          <a
-                            href={withNovaUtm(article.source_url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-primary hover:underline"
-                          >
-                            {article.source_name}
-                          </a>
-                        </p>
+                    {/* 7. Publisher Attribution + Time (Left) & 8. NOVA AI Badge (Right) */}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <a
+                          href={withNovaUtm(article.source_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 font-semibold text-foreground hover:text-primary hover:underline transition-colors"
+                        >
+                          <span>{article.source_name}</span>
+                          <ExternalLink className="w-3 h-3 opacity-75" />
+                        </a>
+                        <span>·</span>
+                        <span>
+                          {formatDistanceToNowStrict(new Date(article.published_at), { addSuffix: true })}
+                        </span>
                         {article.also_reported_by && article.also_reported_by.length > 0 && (
-                          <p className="text-muted-foreground">
-                            Also reported by: {article.also_reported_by.length} other publisher
-                            {article.also_reported_by.length > 1 ? 's' : ''} (
-                            {article.also_reported_by.slice(0, 3).join(', ')})
-                          </p>
+                          <>
+                            <span>·</span>
+                            <span>
+                              +{article.also_reported_by.length} source{article.also_reported_by.length > 1 ? 's' : ''}
+                            </span>
+                          </>
                         )}
                       </div>
-                      <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-medium text-[10px]">
-                        {t('pulse.ai_summary_by_nova')}
-                      </span>
+                      {Boolean(article.nova_summary?.trim()) && (
+                        <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-medium text-[10px]">
+                          {t('pulse.ai_summary_by_nova')}
+                        </span>
+                      )}
                     </div>
 
-                    {/* Action Bar */}
+                    {/* 9. Action Bar */}
                     <div
-                      className="flex items-center gap-1.5 flex-wrap pt-2 mt-1 border-t border-border/40"
+                      className="mt-3 w-full grid grid-cols-5 gap-2 items-center pt-2.5 border-t border-border/40"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
                         onClick={() => handleToggleLike(article)}
                         aria-label={`Like (${article.like_count ?? 0})`}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        className={`justify-self-center inline-flex items-center justify-center gap-1 sm:gap-1.5 h-7 px-1.5 sm:px-2.5 max-w-full min-w-0 rounded-full text-[11px] sm:text-xs font-medium transition-colors cursor-pointer ${
                           article.is_liked
-                            ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                            ? 'bg-primary/15 text-primary border border-primary/30'
                             : 'bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground border border-transparent'
                         }`}
                       >
-                        <Heart className={`w-3.5 h-3.5 ${article.is_liked ? 'fill-current' : ''}`} />
+                        <Heart className={`w-3.5 h-3.5 shrink-0 ${article.is_liked ? 'fill-current' : ''}`} />
                         <span>{article.like_count ?? 0}</span>
                       </button>
 
@@ -1742,9 +1740,9 @@ export default function NexusPulsePage() {
                         type="button"
                         onClick={() => router.push(`/pulse/article/${article.id}#comments`)}
                         aria-label={`Comments (${article.comment_count ?? 0})`}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer border border-transparent"
+                        className="justify-self-center inline-flex items-center justify-center gap-1 sm:gap-1.5 h-7 px-1.5 sm:px-2.5 max-w-full min-w-0 rounded-full bg-secondary/80 hover:bg-secondary text-[11px] sm:text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer border border-transparent"
                       >
-                        <MessageSquare className="w-3.5 h-3.5" />
+                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                         <span>{article.comment_count ?? 0}</span>
                       </button>
 
@@ -1752,13 +1750,13 @@ export default function NexusPulsePage() {
                         type="button"
                         onClick={() => handleToggleRepost(article)}
                         aria-label={`Repost (${article.repost_count ?? 0})`}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        className={`justify-self-center inline-flex items-center justify-center gap-1 sm:gap-1.5 h-7 px-1.5 sm:px-2.5 max-w-full min-w-0 rounded-full text-[11px] sm:text-xs font-medium transition-colors cursor-pointer ${
                           article.is_reposted
                             ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                             : 'bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground border border-transparent'
                         }`}
                       >
-                        <Repeat2 className="w-3.5 h-3.5" />
+                        <Repeat2 className="w-3.5 h-3.5 shrink-0" />
                         <span>{article.repost_count ?? 0}</span>
                       </button>
 
@@ -1766,35 +1764,25 @@ export default function NexusPulsePage() {
                         type="button"
                         onClick={() => handleBookmark(article.id)}
                         aria-label={article.is_bookmarked ? 'Saved' : 'Save'}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        className={`justify-self-center inline-flex items-center justify-center gap-1 sm:gap-1.5 h-7 px-1.5 sm:px-2.5 max-w-full min-w-0 rounded-full text-[11px] sm:text-xs font-medium transition-colors cursor-pointer ${
                           article.is_bookmarked
                             ? 'bg-primary text-primary-foreground border border-primary'
                             : 'bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground border border-transparent'
                         }`}
                       >
-                        <Bookmark className={`w-3.5 h-3.5 ${article.is_bookmarked ? 'fill-current' : ''}`} />
-                        <span>{article.is_bookmarked ? 'Saved' : 'Save'}</span>
+                        <Bookmark className={`w-3.5 h-3.5 shrink-0 ${article.is_bookmarked ? 'fill-current' : ''}`} />
+                        <span className="truncate">{article.is_bookmarked ? 'Saved' : 'Save'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleShare(article)}
                         aria-label="Share"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer border border-transparent"
+                        className="justify-self-center inline-flex items-center justify-center gap-1 sm:gap-1.5 h-7 px-1.5 sm:px-2.5 max-w-full min-w-0 rounded-full bg-secondary/80 hover:bg-secondary text-[11px] sm:text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer border border-transparent"
                       >
-                        <Share2 className="w-3.5 h-3.5" />
-                        <span>Share</span>
+                        <Share2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Share</span>
                       </button>
-
-                      <a
-                        href={withNovaUtm(article.source_url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="sm:ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary/80 hover:bg-primary/15 text-xs font-medium text-foreground hover:text-primary border border-border/50 transition-colors"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Read Original</span>
-                      </a>
                     </div>
                   </article>
                 ))}
