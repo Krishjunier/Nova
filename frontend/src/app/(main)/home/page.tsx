@@ -17,9 +17,11 @@ import { FollowButton } from '@/components/user/FollowButton';
 import { Button } from '@/components/ui/button';
 import { Sparkles, Users, LogIn, UserPlus, BadgeCheck } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 export default function HomePage() {
   const { user } = useAuthStore();
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'for-you' | 'home'>('for-you');
 
   // Load feed based on active tab
@@ -56,10 +58,10 @@ export default function HomePage() {
       {/* Top Header & Feed Tabs */}
       <header className="sticky top-0 z-30 bg-background/80 backdrop-blur border-b border-border">
         <div className="px-4 py-3 flex items-center justify-between border-b border-border/40">
-          <h1 className="text-lg font-bold tracking-tight text-foreground">Home</h1>
+          <h1 className="text-lg font-bold tracking-tight text-foreground">{t('home.title')}</h1>
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
             <Sparkles className="w-3.5 h-3.5 text-primary" />
-            <span>AI Recommendation Engine</span>
+            <span>{t('right.ai_pulse_title')}</span>
           </div>
         </div>
 
@@ -74,7 +76,7 @@ export default function HomePage() {
             }`}
           >
             <Sparkles className={`w-3.5 h-3.5 ${activeTab === 'for-you' ? 'text-primary' : ''}`} />
-            <span>For you</span>
+            <span>{t('home.for_you')}</span>
           </button>
           <button
             onClick={() => setActiveTab('home')}
@@ -85,7 +87,7 @@ export default function HomePage() {
             }`}
           >
             <Users className={`w-3.5 h-3.5 ${activeTab === 'home' ? 'text-primary' : ''}`} />
-            <span>Following</span>
+            <span>{t('home.following')}</span>
           </button>
         </div>
       </header>

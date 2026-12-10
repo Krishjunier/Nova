@@ -2,24 +2,75 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { TrendingUp, Users, Sparkles, Bot, Zap, Loader2, Radio } from 'lucide-react';
+import { formatDistanceToNowStrict } from 'date-fns';
+import { TrendingUp, Sparkles, Bot, Zap, Loader2, Globe } from 'lucide-react';
 import { api } from '@/lib/api';
 import { FollowButton } from '@/components/user/FollowButton';
 import { UserAvatar } from '@/components/user/UserAvatar';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 
 export const RightSidebar: React.FC = () => {
+  const pathname = usePathname();
+  const isPulseRoute = pathname?.startsWith('/pulse');
   const queryClient = useQueryClient();
+  const { t, lang } = useI18n();
   const [isGenerating, setIsGenerating] = useState(false);
   const [pulseMessage, setPulseMessage] = useState<string | null>(null);
 
+  // Social sidebar queries (disabled on /pulse)
   const { data: botStatus } = useQuery({
     queryKey: ['bot-status'],
     queryFn: async () => {
       const res = await api.get('/api/feed/bot/status/');
       return res.data;
     },
+    enabled: !isPulseRoute,
+  });
+
+  const { data: trending } = useQuery({
+    queryKey: ['trending-hashtags'],
+    queryFn: async () => {
+      const res = await api.get('/api/feed/trending/');
+      return res.data;
+    },
+    enabled: !isPulseRoute,
+  });
+
+  const { data: suggested } = useQuery({
+    queryKey: ['suggested-users'],
+    queryFn: async () => {
+      const res = await api.get('/api/feed/suggested/');
+      return res.data;
+    },
+    enabled: !isPulseRoute,
+  });
+
+  // Pulse News Intelligence sidebar queries (enabled only on /pulse)
+  const { data: pulseOverview } = useQuery({
+    queryKey: ['nexus-news-overview-sidebar', lang],
+    queryFn: async () => {
+      const res = await api.get('/api/nexus/news/overview/', {
+        params: { lang },
+      });
+      return res.data;
+    },
+    enabled: !!isPulseRoute,
+    staleTime: 2 * 60 * 1000,
+  });
+
+  const { data: pulseBreaking } = useQuery({
+    queryKey: ['nexus-news-breaking-sidebar', lang],
+    queryFn: async () => {
+      const res = await api.get('/api/nexus/news/', {
+        params: { tab: 'breaking', limit: 4, lang },
+      });
+      return res.data;
+    },
+    enabled: !!isPulseRoute,
+    staleTime: 60 * 1000,
   });
 
   const handleTriggerPulse = async () => {
@@ -40,21 +91,44 @@ export const RightSidebar: React.FC = () => {
       setIsGenerating(false);
     }
   };
-  const { data: trending } = useQuery({
-    queryKey: ['trending-hashtags'],
-    queryFn: async () => {
-      const res = await api.get('/api/feed/trending/');
-      return res.data;
-    },
-  });
 
-  const { data: suggested } = useQuery({
-    queryKey: ['suggested-users'],
-    queryFn: async () => {
-      const res = await api.get('/api/feed/suggested/');
-      return res.data;
-    },
-  });
+  if (isPulseRoute) {
+    const trendingTopics = (pulseOverview?.trending_hashtags || []).slice(0, 5);
+
+    return (
+      <aside className="sticky top-0 h-screen w-72 xl:w-80 p-3.5 space-y-4 hidden lg:block shrink-0 border-l border-border overflow-y-auto">
+        {/* Trending News Topics */}
+        <section className="p-3.5 rounded-2xl bg-card border border-border/80 space-y-2.5">
+          <div className="flex items-center gap-2 font-semibold text-foreground text-xs uppercase tracking-wide">
+            <TrendingUp className="w-3.5 h-3.5 text-primary shrink-0" />
+            <span>Trending News Topics</span>
+          </div>
+          {trendingTopics.length > 0 ? (
+            <div className="divide-y divide-border/50">
+              {trendingTopics.map((topic: any) => (
+                <Link
+                  key={topic.hashtag}
+                  href={`/pulse?hashtag=${encodeURIComponent(topic.hashtag)}`}
+                  className="block py-2 hover:bg-secondary/50 rounded-lg px-2 -mx-2 transition-colors"
+                >
+                  <p className="font-semibold text-xs text-foreground truncate">
+                    {topic.hashtag}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {topic.article_count} stories · {topic.category}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground py-1">
+              No trending news topics available yet.
+            </p>
+          )}
+        </section>
+      </aside>
+    );
+  }
 
   return (
     <aside className="sticky top-0 h-screen w-80 p-4 space-y-6 hidden lg:block shrink-0 border-l border-border overflow-y-auto">
@@ -119,7 +193,7 @@ export const RightSidebar: React.FC = () => {
       <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-sm space-y-3">
         <div className="flex items-center gap-2 font-semibold text-foreground text-sm">
           <TrendingUp className="w-4 h-4 text-primary" />
-          <span>Trending Hashtags</span>
+          <span>{t('right.trending')}</span>
         </div>
         <div className="divide-y divide-border/60">
           {trending && trending.length > 0 ? (
@@ -143,7 +217,7 @@ export const RightSidebar: React.FC = () => {
       <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-sm space-y-3">
         <div className="flex items-center gap-2 font-semibold text-foreground text-sm">
           <Sparkles className="w-4 h-4 text-primary" />
-          <span>Who to follow</span>
+          <span>{t('right.who_to_follow')}</span>
         </div>
         <div className="space-y-3">
           {suggested && suggested.length > 0 ? (

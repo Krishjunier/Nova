@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useAuthStore } from '@/store/auth';
+import { useI18n } from '@/lib/i18n';
 import { NotificationItem } from '@/components/notifications/NotificationItem';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ErrorState } from '@/components/common/ErrorState';
@@ -23,6 +24,7 @@ type TabType = 'all' | 'unread' | 'messages' | 'mentions';
 
 export default function NotificationsPage() {
   const { user } = useAuthStore();
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<TabType>('all');
   const {
     notifications,
@@ -48,10 +50,10 @@ export default function NotificationsPage() {
       {/* Top Header */}
       <header className="sticky top-0 z-30 bg-background/80 backdrop-blur border-b border-border px-4 py-3 flex items-center justify-between shadow-xs">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-lg font-bold tracking-tight text-foreground">Notifications</h1>
+          <h1 className="text-lg font-bold tracking-tight text-foreground">{t('notifications.title')}</h1>
           {unreadCount > 0 && (
             <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-primary text-white">
-              {unreadCount} new
+              {unreadCount}
             </span>
           )}
         </div>

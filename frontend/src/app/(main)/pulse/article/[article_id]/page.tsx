@@ -8,23 +8,29 @@ import {
   AlertCircle,
   ArrowLeft,
   Bookmark,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
   Edit3,
   ExternalLink,
   Flag,
-  Globe,
   Heart,
   Languages,
   Loader2,
   MessageSquare,
+  Minus,
   Newspaper,
+  Plus,
   Repeat2,
   Send,
   Share2,
   Sparkles,
+  Square,
   Trash2,
-  X,
+  Volume2,
   Eye,
   BarChart3,
 } from 'lucide-react';
@@ -34,6 +40,7 @@ import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/auth';
 import { Button } from '@/components/ui/button';
 import { NovaNewsImage } from '@/components/pulse/NovaNewsImage';
+import { useI18n } from '@/lib/i18n';
 
 interface ArticleDetail {
   id: string;
@@ -181,15 +188,83 @@ export default function PulseArticleDetailPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
+  const { lang, dir, t, tCategory } = useI18n();
   const articleId = params?.article_id || '';
 
-  const [displayLang, setDisplayLang] = useState('en');
+  const [displayLang, setDisplayLang] = useState<string>(lang || 'en');
   const [showOriginal, setShowOriginal] = useState(false);
 
-  // Ask NOVA AI state
+  // Ask NOVA AI state (collapsed by default)
+  const [askOpen, setAskOpen] = useState(false);
   const [askQuestion, setAskQuestion] = useState('');
-  const [askAnswer, setAskAnswer] = useState('');
+  const [qaThread, setQaThread] = useState<
+    Array<{
+      id: string;
+      question: string;
+      answer: string;
+      intent?: string;
+      sourceName?: string;
+      sourceUrl?: string;
+      relatedSourcesUsed?: string[];
+      supportingSources?: Array<{
+        name: string;
+        url: string;
+        source_type: string;
+        excerpt: string;
+      }>;
+    }>
+  >([]);
+  const [expandedRefsId, setExpandedRefsId] = useState<string | null>(null);
+  const [copiedAnswerId, setCopiedAnswerId] = useState<string | null>(null);
+  const [askError, setAskError] = useState('');
   const [isAsking, setIsAsking] = useState(false);
+  const askInputRef = useRef<HTMLInputElement>(null);
+
+  // Audio Listen state
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const handleListen = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      toast.error('Speech playback is not supported in this browser.');
+      return;
+    }
+    if (isSpeaking) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      return;
+    }
+    if (!article) return;
+    const headlineText =
+      showOriginal && article.original_headline ? article.original_headline : article.headline;
+    const summaryText =
+      showOriginal && article.original_summary ? article.original_summary : article.nova_summary;
+    const speechLangMap: Record<string, string> = {
+      en: 'en-US',
+      ta: 'ta-IN',
+      ru: 'ru-RU',
+      hi: 'hi-IN',
+      ar: 'ar-SA',
+      ml: 'ml-IN',
+    };
+    const activeLang = showOriginal
+      ? article.original_language || 'en'
+      : article.display_language || displayLang;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(`${headlineText}. ${summaryText}`);
+    utter.lang = speechLangMap[activeLang] || activeLang || 'en-US';
+    utter.onend = () => setIsSpeaking(false);
+    utter.onerror = () => setIsSpeaking(false);
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utter);
+  };
 
   // Comment & reply state
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
@@ -253,16 +328,8 @@ export default function PulseArticleDetailPage() {
   }, [articleId, displayLang, queryClient]);
 
   useEffect(() => {
-    if (user?.preferred_language) {
-      setDisplayLang(user.preferred_language);
-    }
-  }, [user?.preferred_language]);
-
-  const { data: meta } = useQuery({
-    queryKey: ['nexus-news-meta'],
-    queryFn: async () => (await api.get('/api/nexus/news/meta/')).data,
-    staleTime: 5 * 60 * 1000,
-  });
+    setDisplayLang(lang);
+  }, [lang]);
 
   const {
     data: detailData,
@@ -309,6 +376,9 @@ export default function PulseArticleDetailPage() {
   const article: ArticleDetail | undefined = detailData?.article;
   const interactions = detailData?.interactions || {};
   const intelligence = detailData?.intelligence;
+  const suggestedQuestions: string[] = Array.isArray(detailData?.suggested_questions)
+    ? detailData.suggested_questions
+    : [];
 
   const comments: NewsComment[] = [];
   const seenCommentIds = new Set<string>();
@@ -509,22 +579,50 @@ export default function PulseArticleDetailPage() {
   };
 
   const handleAskAI = async () => {
-    if (!askQuestion.trim() || isAsking) return;
+    const q = askQuestion.trim();
+    if (!q || isAsking) return;
     setIsAsking(true);
+    setAskError('');
     try {
       const res = await api.post(`/api/nexus/news/${articleId}/ask/`, {
-        question: askQuestion.trim(),
+        question: q,
         lang: displayLang,
+        history: qaThread.slice(-4).map((item) => ({ question: item.question, answer: item.answer })),
       });
-      setAskAnswer(res.data?.answer || '');
+      const answerText = res.data?.answer || '';
+      if (answerText) {
+        setQaThread((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-${prev.length}`,
+            question: q,
+            answer: answerText,
+            intent: res.data?.intent,
+            sourceName: res.data?.source_name || article?.source_name,
+            sourceUrl: res.data?.source_url || article?.source_url,
+            relatedSourcesUsed: Array.isArray(res.data?.related_sources_used) ? res.data.related_sources_used : [],
+            supportingSources: Array.isArray(res.data?.supporting_sources) ? res.data.supporting_sources : [],
+          },
+        ]);
+        setAskQuestion('');
+      }
     } catch {
+      setAskError('NOVA AI could not answer right now. Please try again.');
       toast.error('NOVA AI could not answer right now.');
     } finally {
       setIsAsking(false);
     }
   };
 
-  const languages = meta?.languages || [{ code: 'en', name: 'English' }];
+  const handleCopyAnswer = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAnswerId(id);
+      setTimeout(() => setCopiedAnswerId((cur) => (cur === id ? null : cur)), 2000);
+    } catch {
+      toast.error('Could not copy answer.');
+    }
+  };
 
   const renderComment = (c: NewsComment, isReply = false) => (
     <div
@@ -694,7 +792,7 @@ export default function PulseArticleDetailPage() {
   return (
     <div className="min-h-screen bg-background pb-16">
       {/* Sticky Top Bar */}
-      <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border px-4 py-3 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -705,39 +803,14 @@ export default function PulseArticleDetailPage() {
                 router.push('/pulse');
               }
             }}
-            className="w-8 h-8 rounded-full bg-secondary/80 hover:bg-secondary flex items-center justify-center text-foreground cursor-pointer shrink-0"
-            aria-label="Back to Pulse"
+            className="w-8 h-8 rounded-full bg-secondary/80 hover:bg-secondary flex items-center justify-center text-foreground cursor-pointer shrink-0 transition-colors"
+            aria-label={t('pulse.back_to_pulse')}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div className="min-w-0">
-            <h1 className="text-sm font-extrabold text-foreground truncate">NEXUS AI PULSE</h1>
-            <Link href="/pulse" className="text-[11px] text-primary hover:underline">
-              Back to Global Feed
-            </Link>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="relative flex items-center">
-            <Languages className="w-3.5 h-3.5 text-primary absolute left-2.5 pointer-events-none" />
-            <select
-              aria-label="Preferred display language"
-              value={displayLang}
-              onChange={(e) => setDisplayLang(e.target.value)}
-              className="h-8 pl-8 pr-3 rounded-full bg-secondary/80 border border-border/70 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 cursor-pointer"
-            >
-              {languages.map((l: any) => (
-                <option key={l.code} value={l.code}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <Button size="sm" variant="outline" onClick={handleShare} className="rounded-full h-8 px-3 text-xs gap-1.5">
-            <Share2 className="w-3.5 h-3.5" />
-            Share
-          </Button>
+          <Link href="/pulse" className="text-sm font-semibold text-foreground hover:text-primary transition-colors truncate">
+            {t('pulse.back_to_pulse')}
+          </Link>
         </div>
       </header>
 
@@ -754,17 +827,17 @@ export default function PulseArticleDetailPage() {
           <p className="text-sm font-bold text-foreground">Could not load this news article</p>
           <div className="flex items-center justify-center gap-2">
             <Button size="sm" variant="outline" onClick={() => refetchDetail()} className="rounded-full">
-              Retry
+              {t('common.retry')}
             </Button>
             <Button size="sm" onClick={() => router.push('/pulse')} className="rounded-full">
-              Back to Pulse
+              {t('pulse.back_to_pulse')}
             </Button>
           </div>
         </div>
       ) : (
-        <main className="divide-y divide-border/70">
+        <main dir={dir} className="divide-y divide-border/70">
           {/* Article Section */}
-          <article className="p-4 space-y-4">
+          <article className="px-4 sm:px-6 py-5 space-y-5">
             <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
               <div className="flex items-center gap-2 font-semibold text-primary uppercase tracking-wide">
                 <span>
@@ -772,17 +845,18 @@ export default function PulseArticleDetailPage() {
                 </span>
                 <span className="text-muted-foreground">·</span>
                 <span>
-                  {article.topic || article.category} · {article.subcategory}
+                  {tCategory(article.category, article.topic || article.category)}
+                  {article.subcategory ? ` · ${article.subcategory}` : ''}
                 </span>
               </div>
-              <span className="text-muted-foreground text-[11px]">
+              <span className="text-muted-foreground text-xs">
                 Published {formatDistanceToNowStrict(new Date(article.published_at), { addSuffix: true })}
               </span>
             </div>
 
-            {article.labels && article.labels.length > 0 && (
+            {((article.labels && article.labels.length > 0) || article.is_translated) && (
               <div className="flex items-center gap-1.5 flex-wrap">
-                {article.labels.map((lbl) => (
+                {(article.labels || []).map((lbl) => (
                   <span
                     key={lbl}
                     className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
@@ -800,18 +874,18 @@ export default function PulseArticleDetailPage() {
                   <button
                     type="button"
                     onClick={() => setShowOriginal((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-primary/10 text-primary border border-primary/20 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-primary/10 text-primary border border-primary/20 cursor-pointer"
                   >
-                    <Languages className="w-2.5 h-2.5" />
+                    <Languages className="w-3 h-3" />
                     {showOriginal ? 'View Translated' : 'View Original'}
                   </button>
                 )}
               </div>
             )}
 
-            <h2 className="text-xl sm:text-2xl font-extrabold text-foreground leading-snug">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground leading-tight tracking-tight">
               {showOriginal && article.original_headline ? article.original_headline : article.headline}
-            </h2>
+            </h1>
 
             {/* Featured 16:9 Visual or Sandboxed Video Player */}
             {article.video_embed_url ? (
@@ -832,35 +906,49 @@ export default function PulseArticleDetailPage() {
             )}
 
             {/* Publisher & AI Summary */}
-            <div className="p-3.5 rounded-xl bg-secondary/40 border border-border/60 space-y-2">
+            <div className="p-4 rounded-xl bg-secondary/35 border border-border/60 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                 <div className="flex items-center gap-2 font-semibold text-foreground">
                   <PublisherBadge sourceName={article.source_name} />
                   <span>{article.source_name}</span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 text-[10px] font-semibold">
-                  AI Summary by NOVA
+                <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 text-[10px] font-semibold">
+                  {t('pulse.ai_summary_by_nova')}
                 </span>
               </div>
-              <p className="text-sm text-foreground/95 leading-relaxed">
+              <p className="text-[15px] text-foreground/95 leading-relaxed">
                 {(showOriginal && article.original_summary ? article.original_summary : article.nova_summary) ||
                   'Summary unavailable · Read original article for full details.'}
               </p>
-              <div className="pt-1 flex items-center gap-2 flex-wrap">
+              <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
                 <a
                   href={withNovaUtm(article.source_url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  Read Original
+                  {t('pulse.read_original')}
                 </a>
+                <button
+                  type="button"
+                  onClick={handleListen}
+                  title={isSpeaking ? 'Stop listening' : 'Listen to article'}
+                  aria-label={isSpeaking ? 'Stop listening' : 'Listen to article'}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                    isSpeaking
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/60'
+                  }`}
+                >
+                  {isSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  <span>{isSpeaking ? 'Stop' : 'Listen'}</span>
+                </button>
               </div>
             </div>
 
             {/* Social Interaction Toolbar */}
-            <div className="flex items-center justify-between gap-2 py-2 border-y border-border/70 flex-wrap">
+            <div className="flex items-center gap-2 py-2.5 border-y border-border/70 flex-wrap">
               <button
                 type="button"
                 onClick={handleLike}
@@ -868,10 +956,10 @@ export default function PulseArticleDetailPage() {
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                   interactions.is_liked
                     ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                    : 'bg-secondary hover:bg-secondary/80 text-foreground'
+                    : 'bg-secondary/80 hover:bg-secondary text-foreground'
                 }`}
               >
-                <Heart className={`w-4 h-4 ${interactions.is_liked ? 'fill-current' : ''}`} />
+                <Heart className={`w-3.5 h-3.5 ${interactions.is_liked ? 'fill-current' : ''}`} />
                 <span>{interactions.like_count ?? 0}</span>
               </button>
 
@@ -879,9 +967,9 @@ export default function PulseArticleDetailPage() {
                 type="button"
                 onClick={() => commentInputRef.current?.focus()}
                 aria-label="Jump to comments"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary hover:bg-secondary/80 text-xs font-semibold text-foreground cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-semibold text-foreground cursor-pointer transition-colors"
               >
-                <MessageSquare className="w-4 h-4" />
+                <MessageSquare className="w-3.5 h-3.5" />
                 <span>{totalComments}</span>
               </button>
 
@@ -892,10 +980,10 @@ export default function PulseArticleDetailPage() {
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                   interactions.is_reposted
                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-secondary hover:bg-secondary/80 text-foreground'
+                    : 'bg-secondary/80 hover:bg-secondary text-foreground'
                 }`}
               >
-                <Repeat2 className="w-4 h-4" />
+                <Repeat2 className="w-3.5 h-3.5" />
                 <span>{interactions.repost_count ?? 0}</span>
               </button>
 
@@ -906,10 +994,10 @@ export default function PulseArticleDetailPage() {
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                   interactions.is_bookmarked
                     ? 'bg-primary text-primary-foreground'
-                    : 'bg-secondary hover:bg-secondary/80 text-foreground'
+                    : 'bg-secondary/80 hover:bg-secondary text-foreground'
                 }`}
               >
-                <Bookmark className="w-4 h-4" />
+                <Bookmark className={`w-3.5 h-3.5 ${interactions.is_bookmarked ? 'fill-current' : ''}`} />
                 <span>{interactions.is_bookmarked ? 'Saved' : 'Bookmark'}</span>
               </button>
 
@@ -917,13 +1005,13 @@ export default function PulseArticleDetailPage() {
                 type="button"
                 onClick={handleShare}
                 aria-label="Share article"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary hover:bg-secondary/80 text-xs font-semibold text-foreground cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-semibold text-foreground cursor-pointer transition-colors"
               >
-                <Share2 className="w-4 h-4" />
+                <Share2 className="w-3.5 h-3.5" />
                 <span>Share</span>
               </button>
 
-              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground ml-auto">
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground sm:ml-auto">
                 <Eye className="w-3.5 h-3.5" />
                 {interactions.view_count ?? 0} views
                 <span className="mx-1">·</span>
@@ -932,132 +1020,297 @@ export default function PulseArticleDetailPage() {
               </span>
             </div>
 
-            {/* Ask NOVA AI */}
-            <div className="p-3 rounded-xl bg-card border border-border/70 space-y-2">
-              <p className="text-xs font-bold text-primary flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
-                Ask NOVA AI about this story
-              </p>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={askQuestion}
-                  onChange={(e) => setAskQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleAskAI();
-                  }}
-                  placeholder="Ask a question grounded in this article..."
-                  className="flex-1 h-8 px-3 rounded-full bg-secondary border border-border text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
-                <Button
-                  size="sm"
-                  disabled={isAsking || !askQuestion.trim()}
-                  onClick={handleAskAI}
-                  className="rounded-full h-8 px-3 text-xs gap-1"
-                >
-                  {isAsking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                  Ask
-                </Button>
-              </div>
-              {askAnswer && (
-                <p className="text-xs text-foreground/90 bg-secondary/40 p-2.5 rounded-lg leading-relaxed">
-                  {askAnswer}
-                </p>
+            {/* Collapsible Context-Aware Ask NOVA AI */}
+            <div className="rounded-xl bg-card border border-border/70 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setAskOpen((v) => !v)}
+                aria-expanded={askOpen}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-secondary/30 transition-colors cursor-pointer"
+              >
+                <span className="text-xs font-bold text-primary flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {t('pulse.ask_nova_title')}
+                </span>
+                <span className="w-6 h-6 rounded-full bg-secondary/80 flex items-center justify-center text-muted-foreground">
+                  {askOpen ? <Minus className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                </span>
+              </button>
+              {askOpen && (
+                <div className="px-4 pb-4 pt-3 space-y-3 border-t border-border/40">
+                  {suggestedQuestions.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        {t('pulse.suggested_questions')}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {suggestedQuestions.map((sq, idx) => (
+                          <button
+                            key={`${idx}-${sq}`}
+                            type="button"
+                            onClick={() => {
+                              setAskQuestion(sq);
+                              askInputRef.current?.focus();
+                            }}
+                            className="text-left px-3 py-1.5 rounded-xl bg-secondary/70 hover:bg-primary/15 border border-border/70 hover:border-primary/40 text-xs text-foreground/90 hover:text-foreground transition-colors cursor-pointer"
+                          >
+                            {sq}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={askInputRef}
+                      type="text"
+                      value={askQuestion}
+                      onChange={(e) => setAskQuestion(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleAskAI();
+                      }}
+                      placeholder={t('pulse.ask_placeholder')}
+                      className="flex-1 h-9 px-3.5 rounded-full bg-secondary border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    />
+                    <Button
+                      size="sm"
+                      disabled={isAsking || !askQuestion.trim()}
+                      onClick={handleAskAI}
+                      className="rounded-full h-9 px-4 text-xs gap-1.5 shrink-0"
+                    >
+                      {isAsking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      {t('pulse.ask_button')}
+                    </Button>
+                  </div>
+
+                  {askError && (
+                    <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 p-2.5 rounded-lg">
+                      {askError}
+                    </p>
+                  )}
+
+                  {qaThread.length > 0 && (
+                    <div className="space-y-3 pt-1">
+                      {qaThread.map((item) => (
+                        <div key={item.id} className="space-y-2">
+                          <div className="flex justify-end">
+                            <p className="max-w-[85%] px-3 py-1.5 rounded-2xl bg-primary/15 border border-primary/25 text-xs text-foreground">
+                              {item.question}
+                            </p>
+                          </div>
+                          <div className="p-3 rounded-xl bg-secondary/40 border border-border/60 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-primary">
+                                <Sparkles className="w-3 h-3" />
+                                NOVA AI
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyAnswer(item.id, item.answer)}
+                                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                              >
+                                {copiedAnswerId === item.id ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-400" />
+                                    <span className="text-emerald-400">{t('pulse.copied')}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>{t('pulse.copy_answer')}</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <p className="text-xs text-foreground/95 leading-relaxed whitespace-pre-line">
+                              {item.answer}
+                            </p>
+                            {item.supportingSources && item.supportingSources.length > 0 && (
+                              <div className="pt-1.5 border-t border-border/40 space-y-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRefsId((cur) => (cur === item.id ? null : item.id))
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                                >
+                                  {expandedRefsId === item.id ? (
+                                    <ChevronUp className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronDown className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    Supporting References ({item.supportingSources.length})
+                                  </span>
+                                </button>
+                                {expandedRefsId === item.id && (
+                                  <div className="space-y-1.5 pt-1">
+                                    {item.supportingSources.map((ref, rIdx) => (
+                                      <div
+                                        key={`${item.id}-ref-${rIdx}`}
+                                        className="p-2 rounded-lg bg-background/60 border border-border/50 space-y-1 text-[11px]"
+                                      >
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                          <a
+                                            href={ref.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                                          >
+                                            <ExternalLink className="w-2.5 h-2.5" />
+                                            {ref.name}
+                                          </a>
+                                          <span className="px-1.5 py-0.5 rounded-full bg-secondary text-[10px] text-muted-foreground">
+                                            {ref.source_type}
+                                          </span>
+                                        </div>
+                                        <p className="text-muted-foreground leading-snug">{ref.excerpt}</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {item.sourceName && (
+                              <div className="pt-1 border-t border-border/40 flex items-center justify-between gap-2 flex-wrap text-[11px] text-muted-foreground">
+                                <span>
+                                  {t('pulse.source_ref')}: <strong className="text-foreground/90">{item.sourceName}</strong>
+                                  {item.relatedSourcesUsed && item.relatedSourcesUsed.length > 0
+                                    ? ` · + ${item.relatedSourcesUsed.join(', ')}`
+                                    : ''}
+                                </span>
+                                {item.sourceUrl && (
+                                  <a
+                                    href={withNovaUtm(item.sourceUrl)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-primary hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    {t('pulse.read_original')}
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* 1.8 News Intelligence Sections */}
-            {intelligence && (
-              <div className="p-3.5 rounded-xl bg-card border border-border/70 space-y-3">
-                <h3 className="text-xs font-bold text-primary uppercase tracking-wide flex items-center gap-1.5">
-                  <Newspaper className="w-3.5 h-3.5" />
-                  Global News Intelligence &amp; Source Comparison
-                </h3>
-                <p className="text-xs text-foreground/90 bg-secondary/40 p-2.5 rounded-lg leading-relaxed">
-                  {intelligence.event_summary}
-                </p>
+            {/* Related Coverage & Source Comparison (only when >= 2 distinct publishers and non-duplicate related articles exist) */}
+            {(() => {
+              const allSources: ArticleDetail[] = intelligence?.sources || [];
+              const seenIds = new Set<string>();
+              const relatedSources = allSources.filter((src: ArticleDetail) => {
+                if (!src?.id || src.id === article.id || seenIds.has(src.id)) return false;
+                seenIds.add(src.id);
+                return true;
+              });
+              const distinctPublishers = new Set(
+                allSources.map((s: ArticleDetail) => (s?.source_name || '').trim().toLowerCase()).filter(Boolean)
+              );
+              if (relatedSources.length === 0 || distinctPublishers.size < 2) {
+                return null;
+              }
+              const earliestTimestamp = allSources.reduce((minTs, s) => {
+                const ts = new Date(s.published_at).getTime();
+                return Number.isFinite(ts) && ts < minTs ? ts : minTs;
+              }, Infinity);
 
-                {intelligence.has_conflicts && (intelligence.conflicts || []).length > 0 && (
-                  <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1">
-                    <p className="text-[11px] font-bold text-amber-400">Conflicting Details Detected</p>
-                    {intelligence.conflicts.map((cf: any, idx: number) => (
-                      <p key={idx} className="text-[11px] text-foreground/90">
-                        {cf.detail}
-                      </p>
-                    ))}
+              return (
+                <div className="p-4 rounded-xl bg-card border border-border/70 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h2 className="text-xs font-bold text-primary uppercase tracking-wide flex items-center gap-1.5">
+                      <Newspaper className="w-3.5 h-3.5" />
+                      Related Coverage
+                    </h2>
+                    <span className="text-[11px] text-muted-foreground">
+                      {distinctPublishers.size} publishers
+                    </span>
                   </div>
-                )}
 
-                {intelligence.has_corrections && (intelligence.corrections || []).length > 0 && (
-                  <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 space-y-1">
-                    <p className="text-[11px] font-bold text-sky-400">Correction / Update Notice</p>
-                    {intelligence.corrections.map((cr: any, idx: number) => (
-                      <p key={idx} className="text-[11px] text-foreground/90">
-                        {cr.source_name} ({cr.marker}): {cr.headline}
-                      </p>
-                    ))}
-                  </div>
-                )}
-
-                {(intelligence.timeline || []).length > 1 && (
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-bold text-foreground uppercase flex items-center gap-1.5">
-                      <Clock className="w-3 h-3 text-primary" />
-                      Developing Story Timeline
+                  {intelligence?.event_summary && (
+                    <p className="text-xs text-foreground/90 bg-secondary/40 p-2.5 rounded-lg leading-relaxed">
+                      {intelligence.event_summary}
                     </p>
-                    {intelligence.timeline.map((step: any) => (
-                      <div key={step.article_id} className="flex justify-between gap-2 text-[11px]">
-                        <span className="truncate text-foreground/90">
-                          {step.country_flag} <strong>{step.source_name}</strong>: {step.headline}
-                        </span>
-                        <span className="text-muted-foreground shrink-0">
-                          {formatDistanceToNowStrict(new Date(step.published_at), { addSuffix: true })}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                  )}
 
-                <div className="space-y-2">
-                  {(intelligence.sources || []).map((src: ArticleDetail) => (
-                    <div
-                      key={src.id}
-                      className="p-2.5 rounded-lg bg-secondary/30 border border-border/60 flex items-start justify-between gap-3"
-                    >
-                      <div className="w-24 aspect-video rounded-md overflow-hidden border border-border/50 bg-secondary/50 shrink-0">
-                        <NovaNewsImage article={src} compact />
-                      </div>
-                      <div className="space-y-0.5 min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[11px]">
-                          <PublisherBadge sourceName={src.source_name} />
-                          <span className="font-semibold text-foreground">{src.source_name}</span>
-                          <span className="text-muted-foreground">·</span>
-                          <span className="text-muted-foreground">
-                            {formatDistanceToNowStrict(new Date(src.published_at), { addSuffix: true })}
-                          </span>
-                        </div>
-                        <p className="text-xs font-semibold text-foreground leading-snug">{src.headline}</p>
-                      </div>
-                      <a
-                        href={withNovaUtm(src.source_url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-2.5 py-1 rounded-full bg-secondary text-[11px] font-medium text-primary shrink-0"
-                      >
-                        Read
-                      </a>
+                  {intelligence?.has_conflicts && (intelligence.conflicts || []).length > 0 && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1">
+                      <p className="text-[11px] font-bold text-amber-400">Conflicting Details Detected</p>
+                      {intelligence.conflicts.map((cf: any, idx: number) => (
+                        <p key={idx} className="text-[11px] text-foreground/90">
+                          {cf.detail}
+                        </p>
+                      ))}
                     </div>
-                  ))}
+                  )}
+
+                  {intelligence?.has_corrections && (intelligence.corrections || []).length > 0 && (
+                    <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 space-y-1">
+                      <p className="text-[11px] font-bold text-sky-400">Correction / Update Notice</p>
+                      {intelligence.corrections.map((cr: any, idx: number) => (
+                        <p key={idx} className="text-[11px] text-foreground/90">
+                          {cr.source_name} ({cr.marker}): {cr.headline}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {relatedSources.map((src: ArticleDetail) => {
+                      const srcTs = new Date(src.published_at).getTime();
+                      const isEarliest = Number.isFinite(srcTs) && srcTs === earliestTimestamp;
+                      return (
+                        <Link
+                          key={src.id}
+                          href={`/pulse/article/${src.id}`}
+                          className="p-2.5 rounded-lg bg-secondary/30 hover:bg-secondary/50 border border-border/60 flex items-start gap-3 transition-colors group"
+                        >
+                          <div className="w-24 aspect-video rounded-md overflow-hidden border border-border/50 bg-secondary/50 shrink-0">
+                            <NovaNewsImage article={src} compact />
+                          </div>
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                              <PublisherBadge sourceName={src.source_name} />
+                              <span className="font-semibold text-foreground">{src.source_name}</span>
+                              <span className="text-muted-foreground">·</span>
+                              <span className="text-muted-foreground">
+                                {formatDistanceToNowStrict(new Date(src.published_at), { addSuffix: true })}
+                              </span>
+                              <span
+                                className={`ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                                  isEarliest
+                                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                    : 'bg-secondary text-muted-foreground'
+                                }`}
+                              >
+                                {isEarliest ? 'Original reporting' : 'Additional coverage'}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors leading-snug">
+                              {src.headline}
+                            </p>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </article>
 
           {/* Comments & Discussion Section */}
           <section id="comments" className="divide-y divide-border/70">
-            <div className="p-4 space-y-3">
+            <div className="px-4 sm:px-6 py-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-sm font-extrabold text-foreground flex items-center gap-2">
+                <h2 className="text-sm font-extrabold text-foreground flex items-center gap-2">
                   <span>Discussion ({totalComments})</span>
                   {wsLive && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
@@ -1065,21 +1318,18 @@ export default function PulseArticleDetailPage() {
                       Live
                     </span>
                   )}
-                </h3>
+                </h2>
 
-                <div className="flex items-center gap-1 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {[
                     { id: 'latest', label: 'Latest' },
                     { id: 'top', label: 'Top' },
-                    { id: 'most_liked', label: 'Most Liked' },
-                    { id: 'following', label: 'Following' },
-                    { id: 'replies', label: 'Replies' },
                   ].map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       onClick={() => setCommentSort(s.id as any)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                      className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
                         commentSort === s.id
                           ? 'bg-primary text-primary-foreground'
                           : 'bg-secondary/70 text-muted-foreground hover:text-foreground'
@@ -1088,6 +1338,27 @@ export default function PulseArticleDetailPage() {
                       {s.label}
                     </button>
                   ))}
+                  <div className="relative flex items-center">
+                    <select
+                      aria-label="More discussion sort options"
+                      value={['most_liked', 'following', 'replies'].includes(commentSort) ? commentSort : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setCommentSort(e.target.value as any);
+                      }}
+                      className={`h-6.5 pl-2.5 pr-6 rounded-full text-[11px] font-medium border cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/50 ${
+                        ['most_liked', 'following', 'replies'].includes(commentSort)
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-secondary/70 text-muted-foreground border-border/60 hover:text-foreground'
+                      }`}
+                    >
+                      <option value="" disabled>
+                        More
+                      </option>
+                      <option value="most_liked">Most Liked</option>
+                      <option value="following">Following</option>
+                      <option value="replies">Replies</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 

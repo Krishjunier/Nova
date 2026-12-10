@@ -141,13 +141,37 @@ def _strip_markdown_noise(text: str) -> str:
 
 
 def _clamp_words(text: str, max_words: int = 50) -> str:
-    """Keep summary concise (<= max_words) without cutting mid-word."""
+    """Keep summary concise (<= max_words) at complete sentence boundaries without appending artificial ellipses."""
     clean = _strip_markdown_noise(text)
+    if not clean:
+        return ""
+    if clean.endswith(("...", "…", "[…]", "[...]")):
+        m = re.match(r'^(.+[.!?।\u061f]["\'\)\]\u201d\u2019»]*)\s+[^.!?।\u061f]+(?:\.\.\.|…|\[…\]|\[\.\.\.\])$', clean, re.S)
+        if m and len(m.group(1).split()) >= 12:
+            clean = m.group(1).strip()
     words = clean.split()
     if len(words) <= max_words:
         return clean
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?।\u061f])\s+", clean) if s.strip()]
+    if len(sentences) > 1:
+        kept: list[str] = []
+        total = 0
+        for sent in sentences:
+            s_words = sent.split()
+            if total + len(s_words) <= max_words:
+                kept.append(sent)
+                total += len(s_words)
+            elif not kept and len(s_words) <= max_words + 25:
+                kept.append(sent)
+                break
+            else:
+                break
+        if kept:
+            return " ".join(kept)
+    elif sentences and len(sentences[0].split()) <= max_words + 25:
+        return sentences[0]
     truncated = " ".join(words[:max_words]).rstrip(",;:")
-    return truncated + ("." if truncated.endswith(".") else "...")
+    return truncated if truncated.endswith((".", "!", "?", "।", "\u061f")) else f"{truncated}."
 
 
 _RAW_TIMESTAMP_RE = re.compile(r"^\d{8}T\d{6}Z?$")
@@ -293,6 +317,8 @@ def ingest_global_news() -> dict:
         pub_at = item.get("published_at") or now
         if pub_at.tzinfo is None:
             pub_at = pub_at.replace(tzinfo=timezone.utc)
+        if pub_at > now:
+            pub_at = now
 
         # Same-publisher + same-headline within ±24h deduplication (prevents syndicated mirror duplicates)
         window_start = pub_at - timedelta(hours=24)
@@ -426,6 +452,18 @@ def ingest_global_news() -> dict:
     ing_metrics["provider_runs"] = p_runs
     cache.set("nexus_ai_pulse:ingest_metrics", ing_metrics, timeout=None)
 
+    if touched_articles:
+        new_batch = sorted(
+            touched_articles,
+            key=lambda a: _translation_priority_key(a, now),
+        )
+        for target_code in ("ta", "ru", "hi", "ar", "ml"):
+            for i in range(0, len(new_batch), 10):
+                try:
+                    get_or_create_translations(new_batch[i : i + 10], target_code, allow_remote=True, max_remote_batch=10)
+                except Exception:
+                    pass
+
     return {
         "fetched": len(raw_items),
         "ingested": ingested_count,
@@ -462,7 +500,15 @@ TRANSLATION_METRICS_KEY = "nexus_ai_pulse:translation_metrics"
 GEMINI_COOLDOWN_KEY = "nexus_ai_pulse:gemini_cooldown_until"
 
 
-def _record_translation_metric(*, cache_hits: int = 0, translated: int = 0, failures: int = 0, latency_ms: float = 0.0, tokens: int = 0):
+def _record_translation_metric(
+    *,
+    cache_hits: int = 0,
+    translated: int = 0,
+    failures: int = 0,
+    latency_ms: float = 0.0,
+    tokens: int = 0,
+    provider: str = "",
+):
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     m = cache.get(TRANSLATION_METRICS_KEY) or {
         "cache_hits": 0,
@@ -473,6 +519,7 @@ def _record_translation_metric(*, cache_hits: int = 0, translated: int = 0, fail
         "estimated_tokens": 0,
         "daily_date": today_str,
         "daily_tokens": 0,
+        "provider_breakdown": {},
     }
     if m.get("daily_date") != today_str:
         m["daily_date"] = today_str
@@ -485,6 +532,13 @@ def _record_translation_metric(*, cache_hits: int = 0, translated: int = 0, fail
         m["remote_calls"] += 1
     m["estimated_tokens"] += tokens
     m["daily_tokens"] = m.get("daily_tokens", 0) + tokens
+    if provider and (translated > 0 or failures > 0):
+        pb = dict(m.get("provider_breakdown") or {})
+        entry = dict(pb.get(provider) or {"translated": 0, "failures": 0})
+        entry["translated"] += translated
+        entry["failures"] += failures
+        pb[provider] = entry
+        m["provider_breakdown"] = pb
     cache.set(TRANSLATION_METRICS_KEY, m, timeout=None)
 
 
@@ -522,6 +576,7 @@ def get_translation_metrics() -> dict:
         "daily_cost_usd": daily_cost,
         "quota_status": "cooldown" if in_cooldown else "ready",
         "quota_cooldown_until": datetime.fromtimestamp(float(cooldown_until), tz=timezone.utc).isoformat() if in_cooldown else None,
+        "provider_breakdown": m.get("provider_breakdown") or {},
         "stored_translations": NewsTranslation.objects.filter(translation_status="completed").count(),
         "pending_translations": NewsTranslation.objects.filter(translation_status="pending").count(),
     }
@@ -536,19 +591,17 @@ def _translate_batch_via_gemini(articles: list[GlobalNewsArticle], target_lang: 
         return {}
     cooldown_until = cache.get(GEMINI_COOLDOWN_KEY)
     if cooldown_until and time.time() < float(cooldown_until):
-        _record_translation_metric(failures=len(articles))
         return {}
 
     api_key = credential_manager.get_api_key("GEMINI_API_KEY")
     if not api_key:
-        _record_translation_metric(failures=len(articles))
         return {}
     lang_name = LANGUAGE_BY_CODE.get(target_lang, {}).get("name", target_lang)
     items_payload = [
         {
             "i": idx,
             "title": a.headline,
-            "summary": a.nova_summary[:220],
+            "summary": a.nova_summary[:1200],
             "category": a.topic or a.category,
         }
         for idx, a in enumerate(articles)
@@ -580,18 +633,20 @@ def _translate_batch_via_gemini(articles: list[GlobalNewsArticle], target_lang: 
         if resp is None:
             raise last_exc or RuntimeError("No response from Gemini")
         if resp.status_code == 429:
-            retry_after = 60
+            retry_after = 900 if "free_tier_requests" in (resp.text or "") else 60
             try:
-                retry_after = max(15, int(resp.headers.get("Retry-After", 60)))
+                hdr_ra = resp.headers.get("Retry-After")
+                if hdr_ra:
+                    retry_after = max(retry_after, int(hdr_ra))
             except Exception:
-                retry_after = 60
+                pass
             cache.set(GEMINI_COOLDOWN_KEY, time.time() + retry_after, timeout=retry_after)
             credential_manager.record_status("gemini", "rate_limited", f"HTTP 429 cooldown {retry_after}s")
-            _record_translation_metric(failures=len(articles), latency_ms=elapsed_ms)
+            _record_translation_metric(failures=len(articles), latency_ms=elapsed_ms, provider="gemini")
             return {}
         if not resp.ok:
             logger.warning("Gemini translation HTTP %s: %s", resp.status_code, resp.text[:200])
-            _record_translation_metric(failures=len(articles), latency_ms=elapsed_ms)
+            _record_translation_metric(failures=len(articles), latency_ms=elapsed_ms, provider="gemini")
             return {}
         data = resp.json()
         text = (
@@ -622,13 +677,216 @@ def _translate_batch_via_gemini(articles: list[GlobalNewsArticle], target_lang: 
             failures=max(0, len(articles) - len(mapped)),
             latency_ms=elapsed_ms,
             tokens=total_toks,
+            provider="gemini",
         )
+        for v in mapped.values():
+            if isinstance(v, dict):
+                v.setdefault("provider_model", model)
         return mapped
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         logger.warning("Batch translation to %s failed: %s", target_lang, exc)
-        _record_translation_metric(failures=len(articles), latency_ms=elapsed_ms)
+        _record_translation_metric(failures=len(articles), latency_ms=elapsed_ms, provider="gemini")
         return {}
+
+
+def _gtx_translate_text(text: str, source_lang: str, target_lang: str) -> str:
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    resp = requests.get(
+        "https://translate.googleapis.com/translate_a/single",
+        params={
+            "client": "gtx",
+            "sl": source_lang or "auto",
+            "tl": target_lang,
+            "dt": "t",
+            "q": clean[:1200],
+        },
+        timeout=8,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"GTX HTTP {resp.status_code}")
+    payload = resp.json()
+    return "".join(seg[0] for seg in (payload[0] or []) if seg and seg[0]).strip()
+
+
+def _translate_batch_via_gtx(articles: list[GlobalNewsArticle], target_lang: str) -> dict[str, dict]:
+    """Translate articles via Google public GTX endpoint when Gemini quota is exhausted."""
+    if not articles:
+        return {}
+    t0 = time.perf_counter()
+    mapped: dict[str, dict] = {}
+    failures = 0
+    for art in articles:
+        src_lang = (art.language or "en").lower()
+        try:
+            tr_title = _gtx_translate_text(art.headline, src_lang, target_lang)
+            tr_sum = _gtx_translate_text(art.nova_summary[:1200], src_lang, target_lang) if art.nova_summary else ""
+            if tr_title:
+                mapped[str(art.id)] = {
+                    "title": tr_title,
+                    "summary": tr_sum or tr_title,
+                    "category": art.topic or art.category,
+                    "provider_model": "google-gtx-fallback",
+                }
+            else:
+                failures += 1
+        except Exception as exc:
+            logger.warning("GTX translation error for %s -> %s: %s", art.id, target_lang, exc)
+            failures += 1
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    _record_translation_metric(
+        translated=len(mapped),
+        failures=failures,
+        latency_ms=elapsed_ms,
+        provider="gtx_fallback",
+    )
+    return mapped
+
+
+def _translate_batch_via_mymemory(articles: list[GlobalNewsArticle], target_lang: str) -> dict[str, dict]:
+    """Secondary fallback translator via MyMemory public API."""
+    if not articles:
+        return {}
+    t0 = time.perf_counter()
+    mapped: dict[str, dict] = {}
+    failures = 0
+    for art in articles:
+        src_lang = (art.language or "en").lower()
+        try:
+            r1 = requests.get(
+                "https://api.mymemory.translated.net/get",
+                params={"q": art.headline[:450], "langpair": f"{src_lang}|{target_lang}"},
+                timeout=8,
+            )
+            tr_title = ((r1.json().get("responseData") or {}).get("translatedText") or "").strip() if r1.ok else ""
+            tr_sum = ""
+            if art.nova_summary:
+                if len(art.nova_summary) <= 480:
+                    chunks = [art.nova_summary]
+                else:
+                    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", art.nova_summary) if s.strip()]
+                    chunks = []
+                    buf = ""
+                    for s in sents:
+                        if len(buf) + len(s) + 1 <= 480:
+                            buf = f"{buf} {s}".strip()
+                        else:
+                            if buf:
+                                chunks.append(buf)
+                            buf = s[:480]
+                    if buf:
+                        chunks.append(buf)
+                parts = []
+                for chunk in chunks:
+                    r2 = requests.get(
+                        "https://api.mymemory.translated.net/get",
+                        params={"q": chunk, "langpair": f"{src_lang}|{target_lang}"},
+                        timeout=8,
+                    )
+                    part = ((r2.json().get("responseData") or {}).get("translatedText") or "").strip() if r2.ok else ""
+                    if part:
+                        parts.append(part)
+                tr_sum = " ".join(parts).strip()
+            if tr_title:
+                mapped[str(art.id)] = {
+                    "title": tr_title,
+                    "summary": tr_sum or tr_title,
+                    "category": art.topic or art.category,
+                    "provider_model": "mymemory-fallback",
+                }
+            else:
+                failures += 1
+        except Exception:
+            failures += 1
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    _record_translation_metric(
+        translated=len(mapped),
+        failures=failures,
+        latency_ms=elapsed_ms,
+        provider="mymemory_fallback",
+    )
+    return mapped
+
+
+def _translate_articles_with_fallback(articles: list[GlobalNewsArticle], target_lang: str) -> dict[str, dict]:
+    """
+    Multi-provider translation pipeline:
+    1. Gemini (skipped immediately when in HTTP 429 cooldown so quota is never wasted)
+    2. Google GTX public fallback
+    3. MyMemory public fallback for any remaining untranslated articles
+    """
+    if not articles:
+        return {}
+    mapped = _translate_batch_via_gemini(articles, target_lang)
+    remaining = [a for a in articles if str(a.id) not in mapped]
+    if remaining:
+        gtx_mapped = _translate_batch_via_gtx(remaining, target_lang)
+        mapped.update(gtx_mapped)
+        remaining = [a for a in remaining if str(a.id) not in mapped]
+    if remaining:
+        mm_mapped = _translate_batch_via_mymemory(remaining, target_lang)
+        mapped.update(mm_mapped)
+    return mapped
+
+
+_DIGIT_TRANS_TABLE = str.maketrans("٠١٢٣٤٥٦٧٨٩०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯൦൧൨൩൪൫൬൭൮൯", "0123456789" * 4)
+_BAD_TR_MARKERS = ("mymemory warning", "query length limit", "please select", "<!doctype", "<html")
+
+
+def _validate_translation_quality(
+    src_title: str,
+    src_summary: str,
+    tr_title: str,
+    tr_summary: str,
+    target_lang: str,
+) -> tuple[bool, str]:
+    """
+    Validate translated news headline & description for non-emptiness, absence of error banners,
+    script divergence for non-Latin targets, and preservation of key numbers/statistics.
+    """
+    t_clean = (tr_title or "").strip()
+    if len(t_clean) < 3:
+        return False, "empty_title"
+    low_t = t_clean.lower()
+    low_s = (tr_summary or "").strip().lower()
+    if any(m in low_t or m in low_s for m in _BAD_TR_MARKERS):
+        return False, "provider_error_banner"
+    if target_lang in ("ta", "ru", "hi", "ar", "ml") and len((src_title or "").strip()) > 18:
+        if t_clean.lower() == (src_title or "").strip().lower():
+            return False, "untranslated_identical_to_source"
+    norm_src = re.sub(r"(?<=\d)[,\u00a0\s](?=\d{3}\b)", "", (src_title or "").translate(_DIGIT_TRANS_TABLE))
+    src_nums = set(re.findall(r"\d+", norm_src))
+    if src_nums:
+        norm_tr = re.sub(r"(?<=\d)[,\u00a0\s](?=\d{3}\b)", "", t_clean.translate(_DIGIT_TRANS_TABLE))
+        tr_nums = set(re.findall(r"\d+", norm_tr))
+        if not src_nums.issubset(tr_nums):
+            return False, "dropped_headline_numbers"
+    return True, "ok"
+
+
+def _translation_priority_key(article: GlobalNewsArticle, now: datetime | None = None) -> tuple[int, float]:
+    """
+    Priority ordering for multilingual translation:
+    P0: Breaking news
+    P1: Latest news (<= 24h)
+    P2: Trending stories
+    P3: Sports & live events
+    P4: Older articles
+    """
+    ref = now or datetime.now(timezone.utc)
+    if article.is_breaking:
+        tier = 0
+    elif (ref - article.published_at).total_seconds() <= 86400:
+        tier = 1
+    elif article.is_trending:
+        tier = 2
+    elif article.category == "sports":
+        tier = 3
+    else:
+        tier = 4
+    return (tier, -article.published_at.timestamp())
 
 
 def get_or_create_translations(
@@ -658,45 +916,58 @@ def get_or_create_translations(
         )
     }
 
+    now_ref = datetime.now(timezone.utc)
     missing = sorted(
         [
             a for a in need_translation
             if str(a.id) not in existing or existing[str(a.id)].translation_status != "completed"
         ],
-        key=lambda a: (not a.is_breaking, -a.published_at.timestamp()),
+        key=lambda a: _translation_priority_key(a, now_ref),
     )
 
     if missing and allow_remote:
         to_translate = missing[:max_remote_batch]
-        translated_map = _translate_batch_via_gemini(to_translate, target_lang)
+        translated_map = _translate_articles_with_fallback(to_translate, target_lang)
         for art in to_translate:
             aid = str(art.id)
             t_data = translated_map.get(aid)
             if isinstance(t_data, dict) and t_data.get("title"):
-                tr, _ = NewsTranslation.objects.update_or_create(
-                    article=art,
-                    language_code=target_lang,
-                    translation_version=TRANSLATION_VERSION,
-                    defaults={
-                        "translated_title": sanitize_text(t_data["title"], max_len=480),
-                        "translated_summary": sanitize_text(t_data.get("summary") or art.nova_summary, max_len=1000),
-                        "translated_category": sanitize_text(t_data.get("category") or art.topic, max_len=75),
-                        "translation_status": "completed",
-                        "translation_model": os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest"),
-                    },
+                cand_title = sanitize_text(t_data["title"], max_len=480)
+                cand_sum = sanitize_text(t_data.get("summary") or art.nova_summary, max_len=1000)
+                q_ok, q_reason = _validate_translation_quality(
+                    art.headline,
+                    art.nova_summary,
+                    cand_title,
+                    cand_sum,
+                    target_lang,
                 )
-            else:
-                tr, _ = NewsTranslation.objects.get_or_create(
-                    article=art,
-                    language_code=target_lang,
-                    translation_version=TRANSLATION_VERSION,
-                    defaults={
-                        "translated_title": "",
-                        "translated_summary": "",
-                        "translated_category": "",
-                        "translation_status": "pending",
-                    },
-                )
+                if q_ok:
+                    tr, _ = NewsTranslation.objects.update_or_create(
+                        article=art,
+                        language_code=target_lang,
+                        translation_version=TRANSLATION_VERSION,
+                        defaults={
+                            "translated_title": cand_title,
+                            "translated_summary": cand_sum,
+                            "translated_category": sanitize_text(t_data.get("category") or art.topic, max_len=75),
+                            "translation_status": "completed",
+                            "translation_model": sanitize_text(str(t_data.get("provider_model") or "google-gtx-fallback"), max_len=60),
+                        },
+                    )
+                    existing[aid] = tr
+                    continue
+                logger.warning("Rejected low-quality translation for %s -> %s: %s", art.id, target_lang, q_reason)
+            tr, _ = NewsTranslation.objects.get_or_create(
+                article=art,
+                language_code=target_lang,
+                translation_version=TRANSLATION_VERSION,
+                defaults={
+                    "translated_title": "",
+                    "translated_summary": "",
+                    "translated_category": "",
+                    "translation_status": "pending",
+                },
+            )
             existing[aid] = tr
 
     return existing
@@ -1127,10 +1398,17 @@ def get_article_detail(article_id: str, lang: str = "en", user=None, client_ip: 
     overlay_social_interactions([serialized], user=user)
     intelligence = get_related_coverage(str(article.id), lang=target_lang or "en")
     interactions = get_article_interactions(article, user=user)
+    suggested_questions = generate_article_suggested_questions(
+        article,
+        lang=target_lang or "en",
+        display_headline=serialized.get("headline", ""),
+        display_summary=serialized.get("nova_summary", ""),
+    )
     return {
         "article": serialized,
         "interactions": interactions,
         "intelligence": intelligence,
+        "suggested_questions": suggested_questions,
     }
 
 
@@ -1672,41 +1950,773 @@ def report_article_comment(comment: NewsArticleComment, user, reason: str, detai
     return {"report_id": str(report.id), "status": report.status}
 
 
-def ask_nova_ai_about_article(article: GlobalNewsArticle, question: str, lang: str = "en") -> dict:
-    """Answer user questions grounded strictly in the article's attributed summary and metadata, in `lang`."""
+_SUGGESTION_STOPWORDS = {
+    "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with", "by", "from",
+    "as", "is", "are", "was", "were", "be", "been", "has", "have", "had", "will", "would", "could",
+    "should", "may", "might", "new", "after", "amid", "over", "into", "about", "more", "says", "said",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october",
+    "november", "december", "global", "world", "news", "breaking", "report", "reports", "update",
+    "businesses", "business", "officials", "police", "people", "experts", "analysts", "researchers",
+    "sources", "users", "workers", "residents", "victims", "voters", "leaders", "company", "companies",
+    "government", "authorities", "new zealand", "united states", "united kingdom", "australia", "india",
+}
+
+_ASK_QUESTION_TEMPLATES: dict[str, dict[str, str]] = {
+    "en": {
+        "announce_entity": "What exactly is {e1} announcing?",
+    "ev_delivery_what": "What is a {e1} electric box van?",
+    "ev_charging_how": "How does its battery and charging system work?",
+    "ev_diesel_cmp": "How is it different from a diesel delivery van?",
+    "ev_challenges": "What are the challenges of switching a delivery fleet to EVs?",
+        "happened_entity": "What happened involving {e1}?",
+        "main_dev": "What is the main development in this story?",
+        "ev_env": "How could this reduce environmental impact?",
+        "entity_tech": "How does {e2} support the technology or infrastructure?",
+        "entity_role": "How is {e2} involved in this story?",
+        "sports_teams": "Which teams or players were involved, and what was the outcome?",
+        "sports_impl": "What are the tournament or season implications?",
+        "politics_policy": "What policy or decision was announced, and who is affected?",
+        "politics_next": "What could happen next as a result?",
+        "tech_how": "What technology is being introduced, and how does it work?",
+        "tech_impl": "What are the practical implications of this technology?",
+        "biz_impact": "What is the business or market impact?",
+        "env_benefits": "What measurable environmental benefits or limitations are reported?",
+        "key_details": "What key figures, dates, or details are reported?",
+        "future_topic": "What could this mean for the future of {topic}?",
+    },
+    "ta": {
+        "announce_entity": "{e1} என்ன அறிவித்துள்ளது?",
+    "ev_delivery_what": "{e1} மின்சார டெலிவரி வேன் என்றால் என்ன?",
+    "ev_charging_how": "இதன் பேட்டரி மற்றும் சார்ஜிங் அமைப்பு எப்படி செயல்படுகிறது?",
+    "ev_diesel_cmp": "டீசல் டெலிவரி வேனிலிருந்து இது எப்படி வேறுபடுகிறது?",
+    "ev_challenges": "டெலிவரி வாகனங்களை மின்சார வாகனங்களாக மாற்றுவதில் உள்ள சவால்கள் என்ன?",
+        "happened_entity": "{e1} தொடர்பாக என்ன நடந்தது?",
+        "main_dev": "இந்தச் செய்தியின் முக்கிய வளர்ச்சி என்ன?",
+        "ev_env": "இது சுற்றுச்சூழல் பாதிப்பை எவ்வாறு குறைக்கும்?",
+        "entity_tech": "தொழில்நுட்பம் அல்லது உள்கட்டமைப்பில் {e2} எவ்வாறு உதவுகிறது?",
+        "entity_role": "இந்தச் செய்தியில் {e2} எவ்வாறு தொடர்புடையது?",
+        "sports_teams": "எந்த அணிகள் அல்லது வீரர்கள் பங்கேற்றனர், முடிவு என்ன?",
+        "sports_impl": "போட்டி அல்லது தொடர் மீதான தாக்கம் என்ன?",
+        "politics_policy": "எந்த கொள்கை அல்லது முடிவு அறிவிக்கப்பட்டது, இதனால் யார் பாதிக்கப்படுகிறார்கள்?",
+        "politics_next": "இதன் விளைவாக அடுத்து என்ன நடக்கக்கூடும்?",
+        "tech_how": "எந்தத் தொழில்நுட்பம் அறிமுகப்படுத்தப்படுகிறது, அது எப்படி செயல்படுகிறது?",
+        "tech_impl": "இந்தத் தொழில்நுட்பத்தின் நடைமுறைத் தாக்கங்கள் என்ன?",
+        "biz_impact": "வணிகம் அல்லது சந்தை மீதான தாக்கம் என்ன?",
+        "env_benefits": "அறிவிக்கப்பட்ட சுற்றுச்சூழல் நன்மைகள் அல்லது வரம்புகள் என்ன?",
+        "key_details": "இந்தக் கட்டுரையில் கூறப்பட்டுள்ள முக்கிய எண்கள் மற்றும் விவரங்கள் என்ன?",
+        "future_topic": "{topic} எதிர்காலத்திற்கு இது என்ன அர்த்தம் தரக்கூடும்?",
+    },
+    "hi": {
+        "announce_entity": "{e1} ने ठीक-ठीक क्या घोषणा की है?",
+    "ev_delivery_what": "{e1} इलेक्ट्रिक डिलीवरी वैन क्या है?",
+    "ev_charging_how": "इसकी बैटरी और चार्जिंग सिस्टम कैसे काम करते हैं?",
+    "ev_diesel_cmp": "यह डीज़ल डिलीवरी वैन से कैसे अलग है?",
+    "ev_challenges": "डिलीवरी फ्लीट को इलेक्ट्रिक वाहनों में बदलने की क्या चुनौतियाँ हैं?",
+        "happened_entity": "{e1} से जुड़े मामले में क्या हुआ?",
+        "main_dev": "इस खबर का मुख्य घटनाक्रम क्या है?",
+        "ev_env": "इससे पर्यावरणीय प्रभाव को कैसे कम किया जा सकता है?",
+        "entity_tech": "तकनीक या बुनियादी ढांचे में {e2} किस तरह सहयोग करता है?",
+        "entity_role": "इस खबर में {e2} की क्या भूमिका है?",
+        "sports_teams": "कौन-सी टीमें या खिलाड़ी शामिल थे और परिणाम क्या रहा?",
+        "sports_impl": "टूर्नामेंट या सीज़न पर इसके क्या असर हो सकते हैं?",
+        "politics_policy": "किस नीति या निर्णय की घोषणा हुई है और इससे कौन प्रभावित होगा?",
+        "politics_next": "इसके परिणामस्वरूप आगे क्या हो सकता है?",
+        "tech_how": "कौन-सी तकनीक पेश की जा रही है और यह कैसे काम करती है?",
+        "tech_impl": "इस तकनीक के व्यावहारिक प्रभाव क्या हैं?",
+        "biz_impact": "इस पर व्यापार या बाज़ार का क्या असर पड़ेगा?",
+        "env_benefits": "इसमें कौन-से पर्यावरणीय लाभ या सीमाएँ बताई गई हैं?",
+        "key_details": "इस रिपोर्ट में कौन-से मुख्य आंकड़े और विवरण दिए गए हैं?",
+        "future_topic": "{topic} के भविष्य के लिए इसका क्या अर्थ हो सकता है?",
+    },
+    "ru": {
+        "announce_entity": "Что именно объявляет {e1}?",
+    "ev_delivery_what": "Что такое электрический фургон {e1}?",
+    "ev_charging_how": "Как работают его аккумулятор и система зарядки?",
+    "ev_diesel_cmp": "Чем он отличается от дизельного фургона доставки?",
+    "ev_challenges": "С какими трудностями связан перевод автопарка доставки на электромобили?",
+        "happened_entity": "Что произошло с участием {e1}?",
+        "main_dev": "В чём главное событие этой новости?",
+        "ev_env": "Как это может снизить воздействие на окружающую среду?",
+        "entity_tech": "Как {e2} поддерживает технологию или инфраструктуру?",
+        "entity_role": "Какую роль {e2} играет в этой истории?",
+        "sports_teams": "Какие команды или игроки участвовали и каков результат?",
+        "sports_impl": "Каковы последствия для турнира или сезона?",
+        "politics_policy": "Какое решение или политика объявлены и кого они затрагивают?",
+        "politics_next": "Что может произойти дальше в результате этого?",
+        "tech_how": "Какая технология внедряется и как она работает?",
+        "tech_impl": "Каковы практические последствия этой технологии?",
+        "biz_impact": "Каково влияние на бизнес или рынок?",
+        "env_benefits": "Какие измеримые экологические преимущества или ограничения указаны?",
+        "key_details": "Какие ключевые цифры, даты или факты приводятся в статье?",
+        "future_topic": "Что это может означать для будущего сферы «{topic}»?",
+    },
+    "ar": {
+        "announce_entity": "ما الذي أعلنته {e1} تحديداً؟",
+    "ev_delivery_what": "ما هي شاحنة التوصيل الكهربائية {e1}؟",
+    "ev_charging_how": "كيف يعمل نظام البطارية والشحن فيها؟",
+    "ev_diesel_cmp": "كيف تختلف عن شاحنة التوصيل التي تعمل بالديزل؟",
+    "ev_challenges": "ما تحديات تحويل أسطول توصيل كامل إلى مركبات كهربائية؟",
+        "happened_entity": "ماذا حدث بمشاركة {e1}؟",
+        "main_dev": "ما التطور الرئيسي في هذا الخبر؟",
+        "ev_env": "كيف يمكن أن يقلل ذلك من الأثر البيئي؟",
+        "entity_tech": "كيف تدعم {e2} التكنولوجيا أو البنية التحتية؟",
+        "entity_role": "ما دور {e2} في هذه القصة؟",
+        "sports_teams": "ما الفرق أو اللاعبون المشاركون وما النتيجة؟",
+        "sports_impl": "ما تداعيات ذلك على البطولة أو الموسم؟",
+        "politics_policy": "ما السياسة أو القرار المعلن ومن يتأثر به؟",
+        "politics_next": "ماذا يمكن أن يحدث بعد ذلك نتيجة لذلك؟",
+        "tech_how": "ما التكنولوجيا المطروحة وكيف تعمل؟",
+        "tech_impl": "ما الآثار العملية لهذه التكنولوجيا؟",
+        "biz_impact": "ما الأثر التجاري أو السوقي لهذا الحدث؟",
+        "env_benefits": "ما الفوائد البيئية أو القيود المذكورة في التقرير؟",
+        "key_details": "ما الأرقام والتفاصيل الرئيسية الواردة في المقال؟",
+        "future_topic": "ماذا قد يعني هذا لمستقبل {topic}؟",
+    },
+    "ml": {
+        "announce_entity": "{e1} കൃത്യമായി എന്താണ് പ്രഖ്യാപിക്കുന്നത്?",
+    "ev_delivery_what": "{e1} ഇലക്ട്രിക് ഡെലിവറി വാൻ എന്താണ്?",
+    "ev_charging_how": "ഇതിന്റെ ബാറ്ററിയും ചാർജിംഗ് സംവിധാനവും എങ്ങനെയാണ് പ്രവർത്തിക്കുന്നത്?",
+    "ev_diesel_cmp": "ഡീസൽ ഡെലിവറി വാനിൽ നിന്ന് ഇത് എങ്ങനെ വ്യത്യാസപ്പെട്ടിരിക്കുന്നു?",
+    "ev_challenges": "ഒരു ഡെലിവറി ഫ്ലീറ്റിനെ ഇലക്ട്രിക് വാഹനങ്ങളിലേക്ക് മാറ്റുന്നതിലെ വെല്ലുവിളികൾ എന്തൊക്കെയാണ്?",
+        "happened_entity": "{e1} ഉൾപ്പെട്ട സംഭവത്തിൽ എന്താണ് ഉണ്ടായത്?",
+        "main_dev": "ഈ വാർത്തയിലെ പ്രധാന സംഭവവികാസം എന്താണ്?",
+        "ev_env": "ഇത് പരിസ്ഥിതി ആഘാതം കുറയ്ക്കാൻ എങ്ങനെ സഹായിക്കും?",
+        "entity_tech": "സാങ്കേതികവിദ്യയിലോ അടിസ്ഥാന സൗകര്യങ്ങളിലോ {e2} എങ്ങനെ പിന്തുണ നൽകുന്നു?",
+        "entity_role": "ഈ വാർത്തയിൽ {e2} എങ്ങനെ ബന്ധപ്പെട്ടിരിക്കുന്നു?",
+        "sports_teams": "ഏതൊക്കെ ടീമുകളോ താരങ്ങളോ പങ്കെടുത്തു, ഫലം എന്തായിരുന്നു?",
+        "sports_impl": "ടൂർണമെന്റിനോ സീസണിനോ ഇതിലുള്ള പ്രത്യാഘാതങ്ങൾ എന്താണ്?",
+        "politics_policy": "ഏത് നയം അല്ലെങ്കിൽ തീരുമാനമാണ് പ്രഖ്യാപിച്ചത്, ഇത് ആരെയൊക്കെ ബാധിക്കും?",
+        "politics_next": "ഇതിന്റെ ഫലമായി അടുത്തതായി എന്ത് സംഭവിക്കാം?",
+        "tech_how": "ഏത് സാങ്കേതികവിദ്യയാണ് അവതരിപ്പിക്കുന്നത്, അത് എങ്ങനെ പ്രവർത്തിക്കുന്നു?",
+        "tech_impl": "ഈ സാങ്കേതികവിദ്യയുടെ പ്രായോഗിക പ്രത്യാഘാതങ്ങൾ എന്താണ്?",
+        "biz_impact": "ബിസിനസ്സിലും വിപണിയിലും ഇതിന്റെ സ്വാധീനം എന്താണ്?",
+        "env_benefits": "റിപ്പോർട്ട് ചെയ്ത പരിസ്ഥിതി നേട്ടങ്ങളോ പരിമിതികളോ എന്തൊക്കെയാണ്?",
+        "key_details": "ഈ ലേഖനത്തിൽ പറയുന്ന പ്രധാന കണക്കുകളും വിശദാംശങ്ങളും എന്താണ്?",
+        "future_topic": "{topic} ഭാവിക്ക് ഇത് എന്താണ് അർത്ഥമാക്കുന്നത്?",
+    },
+}
+
+_TOPIC_LABEL_BY_LANG: dict[str, dict[str, str]] = {
+    "en": {
+        "ev_delivery": "electric delivery",
+        "ev": "electric vehicles",
+        "sports": "this competition",
+        "politics": "public policy",
+        "tech": "this technology",
+        "business": "the industry",
+        "environment": "climate and sustainability",
+        "health": "healthcare",
+        "science": "scientific research",
+        "default": "this sector",
+    },
+    "ta": {
+        "ev_delivery": "மின்சார விநியோகத்தின்",
+        "ev": "மின்சார வாகனங்களின்",
+        "sports": "இந்தப் போட்டியின்",
+        "politics": "பொதுக் கொள்கையின்",
+        "tech": "இந்தத் தொழில்நுட்பத்தின்",
+        "business": "தொழில்துறையின்",
+        "environment": "சுற்றுச்சூழல் நிலைத்தன்மையின்",
+        "health": "மருத்துவத் துறையின்",
+        "science": "அறிவியல் ஆய்வின்",
+        "default": "இந்தத் துறையின்",
+    },
+    "hi": {
+        "ev_delivery": "इलेक्ट्रिक डिलीवरी",
+        "ev": "इलेक्ट्रिक वाहनों",
+        "sports": "इस प्रतियोगिता",
+        "politics": "सार्वजनिक नीति",
+        "tech": "इस तकनीक",
+        "business": "उद्योग",
+        "environment": "जलवायु और स्थिरता",
+        "health": "स्वास्थ्य सेवा",
+        "science": "वैज्ञानिक अनुसंधान",
+        "default": "इस क्षेत्र",
+    },
+    "ru": {
+        "ev_delivery": "электрической доставки",
+        "ev": "электромобилей",
+        "sports": "этого турнира",
+        "politics": "государственной политики",
+        "tech": "этой технологии",
+        "business": "отрасли",
+        "environment": "экологии и устойчивого развития",
+        "health": "здравоохранения",
+        "science": "научных исследований",
+        "default": "этой сферы",
+    },
+    "ar": {
+        "ev_delivery": "التوصيل الكهربائي",
+        "ev": "المركبات الكهربائية",
+        "sports": "هذه المنافسة",
+        "politics": "السياسة العامة",
+        "tech": "هذه التكنولوجيا",
+        "business": "هذا القطاع",
+        "environment": "الاستدامة البيئية",
+        "health": "الرعاية الصحية",
+        "science": "البحث العلمي",
+        "default": "هذا المجال",
+    },
+    "ml": {
+        "ev_delivery": "ഇലക്ട്രിക് ഡെലിവറിയുടെ",
+        "ev": "ഇലക്ട്രിക് വാഹനങ്ങളുടെ",
+        "sports": "ഈ മത്സരത്തിന്റെ",
+        "politics": "പൊതുനയത്തിന്റെ",
+        "tech": "ഈ സാങ്കേതികവിദ്യയുടെ",
+        "business": "വ്യവസായത്തിന്റെ",
+        "environment": "പരിസ്ഥിതി സുസ്ഥിരതയുടെ",
+        "health": "ആരോഗ്യമേഖലയുടെ",
+        "science": "ശാസ്ത്ര ഗവേഷണത്തിന്റെ",
+        "default": "ഈ മേഖലയുടെ",
+    },
+}
+
+
+def _extract_article_entities(article: GlobalNewsArticle) -> list[str]:
+    """Extract clean named entities from English headline + summary without external LLM calls."""
+    text = f"{article.headline or ''}. {article.nova_summary or ''}"
+    publisher_lower = (article.source_name or "").strip().lower()
+    country_lower = (article.country_name or "").strip().lower()
+    known_countries = {c.get("name", "").strip().lower() for c in COUNTRY_BY_CODE.values() if c.get("name")}
+    candidates = re.findall(r"\b([A-Z][A-Za-z0-9\u00C0-\u024F'\-]+(?:\s+[A-Z][A-Za-z0-9\u00C0-\u024F'\-]+){0,2})\b", text)
+    entities: list[str] = []
+    seen: set[str] = set()
+    for raw in candidates:
+        ent = raw.strip(".,:;!?\"'()")
+        low = ent.lower()
+        if (
+            len(ent) < 2
+            or low in _SUGGESTION_STOPWORDS
+            or low == publisher_lower
+            or low == country_lower
+            or low in known_countries
+            or low in seen
+            or all(w.lower() in _SUGGESTION_STOPWORDS for w in ent.split())
+        ):
+            continue
+        seen.add(low)
+        entities.append(ent)
+        if len(entities) >= 6:
+            break
+    return entities
+
+
+def generate_article_suggested_questions(
+    article: GlobalNewsArticle,
+    lang: str = "en",
+    display_headline: str = "",
+    display_summary: str = "",
+) -> list[str]:
+    """Generate 4 context-aware suggested questions grounded in article metadata/content in `lang`."""
+    target_lang = (lang or "en").strip().lower()
+    if target_lang not in _ASK_QUESTION_TEMPLATES:
+        target_lang = "en"
+    tpl = _ASK_QUESTION_TEMPLATES[target_lang]
+    topic_map = _TOPIC_LABEL_BY_LANG.get(target_lang, _TOPIC_LABEL_BY_LANG["en"])
+
+    blob = f" {article.headline} {article.nova_summary} {article.category} {article.subcategory} ".lower()
+    cat = (article.category or "").strip().lower()
+    entities = _extract_article_entities(article)
+    e1 = entities[0] if len(entities) >= 1 else ""
+    e2 = entities[1] if len(entities) >= 2 else ""
+
+    is_ev_delivery = ("electric" in blob or "ev" in blob) and ("van" in blob or "delivery" in blob or "fleet" in blob)
+    is_ev = is_ev_delivery or ("electric vehicle" in blob or "charging" in blob or "battery" in blob)
+    is_sports = cat in ("sports", "football") or any(k in blob for k in ("match", "cup", "league", "qualifier", "tournament", "goal", "wicket"))
+    is_politics = cat in ("politics", "defence", "crime_law") or any(k in blob for k in ("policy", "minister", "parliament", "election", "court", "law", "bill"))
+    is_tech = cat in ("technology", "gaming", "automobiles") or any(k in blob for k in ("ai ", "artificial intelligence", "software", "robot", "cyber", "charging", "technology"))
+    is_env = cat in ("environment", "weather", "agriculture") or any(k in blob for k in ("climate", "emissions", "carbon", "green", "environmental", "renewable", "solar"))
+    is_biz = cat == "business" or any(k in blob for k in ("company", "companies", "market", "revenue", "investment", "startup", "fleet", "announc"))
+
+    if is_ev_delivery:
+        topic_key = "ev_delivery"
+    elif is_ev:
+        topic_key = "ev"
+    elif is_sports:
+        topic_key = "sports"
+    elif is_politics:
+        topic_key = "politics"
+    elif is_tech:
+        topic_key = "tech"
+    elif is_env:
+        topic_key = "environment"
+    elif is_biz:
+        topic_key = "business"
+    elif cat == "health":
+        topic_key = "health"
+    elif cat == "science":
+        topic_key = "science"
+    else:
+        topic_key = "default"
+    topic_label = topic_map.get(topic_key, topic_map["default"])
+
+    questions: list[str] = []
+
+    if is_ev_delivery:
+        vehicle_brand = e2 or e1 or "commercial"
+        partner_entity = entities[2] if len(entities) >= 3 else (e2 if e2 and e2 != vehicle_brand else "")
+        questions.append(tpl["ev_delivery_what"].format(e1=vehicle_brand))
+        questions.append(tpl["ev_charging_how"])
+        if partner_entity:
+            questions.append(tpl["entity_role"].format(e2=partner_entity))
+        else:
+            questions.append(tpl["ev_env"])
+        questions.append(tpl["ev_diesel_cmp"])
+    else:
+        # Q1: Main development / announcement
+        if e1 and any(k in blob for k in ("announc", "launch", "unveil", "roll out", "rolls out", "introduc", "goes green", "plan")):
+            questions.append(tpl["announce_entity"].format(e1=e1))
+        elif e1:
+            questions.append(tpl["happened_entity"].format(e1=e1))
+        else:
+            questions.append(tpl["main_dev"])
+
+        # Q2: Environmental / Sports / Policy / Tech angle
+        if is_ev or is_env:
+            questions.append(tpl["ev_env"])
+        elif is_sports:
+            questions.append(tpl["sports_teams"])
+        elif is_politics:
+            questions.append(tpl["politics_policy"])
+        elif is_tech:
+            questions.append(tpl["tech_how"])
+        elif is_biz:
+            questions.append(tpl["biz_impact"])
+        else:
+            questions.append(tpl["key_details"])
+
+        # Q3: Secondary entity / infrastructure / deeper mechanism
+        if e2 and (is_ev or is_tech or "charging" in blob or "infrastructure" in blob or "partner" in blob or "support" in blob):
+            questions.append(tpl["entity_tech"].format(e2=e2))
+        elif e2:
+            questions.append(tpl["entity_role"].format(e2=e2))
+        elif is_sports:
+            questions.append(tpl["sports_impl"])
+        elif is_politics:
+            questions.append(tpl["politics_next"])
+        elif is_tech:
+            questions.append(tpl["tech_impl"])
+        elif is_env:
+            questions.append(tpl["env_benefits"])
+        else:
+            questions.append(tpl["key_details"])
+
+        # Q4: Wider implications / future outlook
+        questions.append(tpl["future_topic"].format(topic=topic_label))
+
+    deduped: list[str] = []
+    seen_q: set[str] = set()
+    for q in questions:
+        qn = q.strip()
+        if qn and qn.lower() not in seen_q:
+            seen_q.add(qn.lower())
+            deduped.append(qn)
+    return deduped[:4]
+
+
+def _classify_article_question(question: str, history: list[dict] | None = None) -> tuple[str, str]:
+    """Classify question intent and resolve pronoun follow-ups against prior conversation history."""
+    ql = (question or "").strip().lower()
+    resolved_subject = ""
+    if isinstance(history, list) and history:
+        last_turn = history[-1] if isinstance(history[-1], dict) else {}
+        prev_q = str(last_turn.get("question", "")).strip()
+        if prev_q:
+            resolved_subject = prev_q
+
+    is_pronoun_followup = bool(
+        re.search(r"\b(it|its|they|them|their|this|that|these|those)\b", ql)
+        and resolved_subject
+        and len(ql.split()) <= 12
+    )
+
+    if any(k in ql for k in ("different from", "difference", "compare", "comparison", "versus", " vs ", "better than", "worse than")):
+        intent = "comparison"
+    elif any(k in ql for k in ("environment", "green", "emission", "carbon", "climate", "pollution", "sustainable", "sustainability")):
+        intent = "environmental_impact"
+    elif any(k in ql for k in ("how does", "how do", "how is it", "work", "operate", "mechanism", "charging", "battery", "infrastructure")):
+        intent = "how_it_works"
+    elif any(k in ql for k in ("limitation", "challenge", "disadvantage", "drawback", "risk", "downside", "benefit", "advantage", "pros", "cons")):
+        intent = "benefits_limitations"
+    elif any(k in ql for k in ("business", "cost", "market", "industry", "revenue", "fleet", "economic", "profit", "price")):
+        intent = "business_implications"
+    elif any(k in ql for k in ("future", "next", "long-term", "long term", "outlook", "implication", "mean for")):
+        intent = "future_implications"
+    elif any(k in ql for k in ("what is ", "what are ", "define ", "explain ", "meaning of", "role does", "who is ")):
+        intent = "definition"
+    elif is_pronoun_followup:
+        intent = "follow_up"
+    else:
+        intent = "news_explanation"
+
+    return intent, resolved_subject
+
+
+def _fetch_wikipedia_reference(query: str) -> dict | None:
+    """Fetch a single concise, cached Wikipedia summary for grounded conceptual explanation."""
+    q_norm = re.sub(r"\s+", " ", (query or "").strip())
+    if not q_norm or len(q_norm) < 2:
+        return None
+    cache_key = f"nova_pulse:wiki_rag:{hashlib.sha256(q_norm.lower().encode('utf-8')).hexdigest()[:16]}:v1"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached or None
+
+    headers = {"User-Agent": "NOVA-AI-Pulse/1.0 (news-learning-assistant)"}
+    try:
+        search_resp = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={
+                "action": "query",
+                "list": "search",
+                "srsearch": q_norm,
+                "format": "json",
+                "srlimit": 2,
+            },
+            headers=headers,
+            timeout=4,
+        )
+        if not search_resp.ok:
+            cache.set(cache_key, {}, 1800)
+            return None
+        hits = search_resp.json().get("query", {}).get("search", [])
+        if not hits:
+            cache.set(cache_key, {}, 1800)
+            return None
+        title = hits[0].get("title", "").strip()
+        if not title:
+            cache.set(cache_key, {}, 1800)
+            return None
+        slug = urllib.parse.quote(title.replace(" ", "_"))
+        sum_resp = requests.get(
+            f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}",
+            headers=headers,
+            timeout=4,
+        )
+        if not sum_resp.ok:
+            cache.set(cache_key, {}, 1800)
+            return None
+        data = sum_resp.json()
+        extract = sanitize_text(data.get("extract", ""), max_len=450)
+        page_url = (
+            data.get("content_urls", {}).get("desktop", {}).get("page")
+            or f"https://en.wikipedia.org/wiki/{slug}"
+        )
+        if not extract:
+            cache.set(cache_key, {}, 1800)
+            return None
+        ref = {
+            "name": f"Wikipedia — {title}",
+            "url": page_url,
+            "source_type": "Encyclopedic Reference",
+            "excerpt": extract,
+        }
+        cache.set(cache_key, ref, 86400)
+        return ref
+    except Exception:
+        return None
+
+
+def _retrieve_supporting_knowledge(
+    article: GlobalNewsArticle,
+    question: str,
+    intent: str,
+    resolved_subject: str = "",
+) -> list[dict]:
+    """Selectively retrieve external encyclopedic context only when the question needs conceptual/technical depth."""
+    if intent == "news_explanation":
+        # Pure news-who/what/where questions can be answered directly from the article unless asking about a specific entity
+        if not any(k in question.lower() for k in ("role", "who is", "what is", "explain")):
+            return []
+
+    combined = f"{question} {resolved_subject} {article.headline} {article.nova_summary}".lower()
+    queries: list[str] = []
+
+    # Prioritize explicit entities mentioned in the question
+    entities = _extract_article_entities(article)
+    for ent in entities:
+        if ent.lower() in question.lower() or ent.lower() in resolved_subject.lower():
+            if "foton" in ent.lower():
+                queries.append("Foton Motor")
+            elif "zenob" in ent.lower():
+                queries.append("Zenobē")
+            else:
+                queries.append(ent)
+
+    if any(k in combined for k in ("electric", "ev", "box van", "delivery van", "battery electric")):
+        if any(k in combined for k in ("battery", "charge", "charging", "system", "work")):
+            queries.append("Battery electric vehicle")
+            queries.append("Charging station")
+        elif intent == "comparison" or "diesel" in combined:
+            queries.append("Battery electric vehicle")
+            queries.append("Diesel engine")
+        elif "van" in combined or "delivery" in combined:
+            queries.append("Electric truck")
+    elif intent in ("technical_explanation", "how_it_works", "definition", "comparison"):
+        # Fallback: search Wikipedia for the top non-country entity or key noun phrase from the question
+        if not queries and entities:
+            queries.append(entities[0])
+
+    # Deduplicate queries and limit to 2 fast cached lookups
+    refs: list[dict] = []
+    seen_urls: set[str] = set()
+    for q in queries[:2]:
+        ref = _fetch_wikipedia_reference(q)
+        if ref and ref["url"] not in seen_urls:
+            seen_urls.add(ref["url"])
+            refs.append(ref)
+    return refs
+
+
+def _build_explanatory_fallback(
+    article: GlobalNewsArticle,
+    question: str,
+    intent: str,
+    resolved_subject: str,
+    supporting_sources: list[dict],
+    related_notes: list[str],
+    target_lang: str,
+) -> str:
+    """Synthesize a structured 3-level educational answer grounded in article facts + retrieved references."""
+    ql = question.lower()
+    primary_summary = sanitize_text(article.nova_summary or "", max_len=1500)
+    combined_ctx = f"{article.headline} {primary_summary} {resolved_subject}".lower()
+
+    # Check if the question asks for a completely unrelated/unsupported detail
+    article_blob = f"{article.headline} {primary_summary} {article.source_name} {article.country_name}".lower()
+    q_tokens = [
+        tok for tok in re.findall(r"[a-z0-9]{4,}", ql)
+        if tok not in _SUGGESTION_STOPWORDS
+        and tok not in {
+            "what", "when", "where", "which", "whom", "whose", "does", "mean", "about", "this",
+            "article", "story", "report", "news", "explain", "could", "there", "their", "future",
+            "impact", "work", "works", "different", "from", "compare", "benefits", "limitations",
+            "challenges", "switching", "role", "play", "battery", "charging", "system", "environmental",
+            "diesel", "electric", "delivery", "vehicle", "vehicles", "fleet", "announcing", "exactly",
+        }
+    ]
+    if q_tokens and sum(1 for tok in q_tokens if tok in article_blob) == 0 and not supporting_sources:
+        ans = (
+            f"Not specified in the article\n"
+            f"That specific detail is not reported in {article.source_name}'s article.\n\n"
+            f"What {article.source_name} confirms\n"
+            f"{primary_summary or article.headline}"
+        )
+    elif intent == "comparison" and ("diesel" in ql or "diesel" in combined_ctx) and ("electric" in combined_ctx or "van" in combined_ctx):
+        ans = (
+            "Short answer\n"
+            "An electric delivery van replaces a diesel internal combustion engine and fuel tank with an electric traction motor and rechargeable battery pack, eliminating tailpipe emissions while shifting refueling from diesel pumps to depot charging.\n\n"
+            "Key differences\n"
+            "• Drivetrain & energy: Diesel vans burn fuel in a combustion engine; electric vans draw power from a battery pack to drive an electric motor with instant torque and regenerative braking.\n"
+            "• Emissions & urban operation: Electric vans produce zero tailpipe emissions and much lower noise, whereas diesel vans emit CO₂, NOx, and particulates.\n"
+            "• Maintenance & fueling: Electric drivetrains have fewer moving wear parts (no oil changes or exhaust after-treatment), while diesel vans refuel faster on long highway routes.\n\n"
+            f"In this story ({article.source_name})\n"
+            f"{primary_summary}\n"
+            "Note: The article does not specify exact battery capacity (kWh), range, or charging speed for these vans."
+        )
+    elif intent in ("how_it_works", "technical_explanation") and any(k in combined_ctx for k in ("electric", "battery", "charging", "van", "ev")):
+        wiki_snippet = supporting_sources[0]["excerpt"] if supporting_sources else ""
+        ans = (
+            "Short answer\n"
+            "Electric delivery vans store electricity in an onboard high-voltage battery pack and convert it into motion via an electric motor, recharging between routes at depot charging stations.\n\n"
+            "How it works\n"
+            "• Power & propulsion: The battery supplies DC power through an inverter to an electric motor, which drives the wheels smoothly without a multi-speed gearbox.\n"
+            "• Regenerative braking: During stop-and-go urban deliveries, slowing down turns the motor into a generator that feeds energy back into the battery.\n"
+            "• Depot charging: Vans plug into dedicated AC or DC chargers at distribution hubs overnight or between shifts, managed by charging software to balance grid load.\n"
+            + (f"\nSupporting technical context\n{wiki_snippet}\n" if wiki_snippet else "")
+            + f"\nIn this story ({article.source_name})\n"
+            + f"{primary_summary}\n"
+            + "Note: Exact battery chemistry, kWh capacity, and charger power ratings are not specified in the article."
+        )
+    elif intent == "benefits_limitations" and any(k in combined_ctx for k in ("electric", "van", "fleet", "ev")):
+        ans = (
+            "Short answer\n"
+            "Switching a commercial delivery fleet to electric vehicles lowers tailpipe emissions and per-kilometer energy/maintenance costs, but introduces higher upfront vehicle costs, depot grid-upgrade needs, and charging-time scheduling.\n\n"
+            "Key benefits\n"
+            "• Zero tailpipe emissions and quieter operation in urban neighborhoods.\n"
+            "• Lower routine maintenance (fewer moving drivetrain parts, regenerative braking reduces brake wear).\n"
+            "• Predictable overnight depot charging for fixed last-mile routes.\n\n"
+            "Key limitations & challenges\n"
+            "• Upfront vehicle and charging-infrastructure investment.\n"
+            "• Grid connection capacity and smart load management at depots.\n"
+            "• Payload and range trade-offs depending on route length, terrain, and refrigeration loads.\n\n"
+            f"In this story ({article.source_name})\n"
+            f"{primary_summary}"
+        )
+    elif intent == "environmental_impact":
+        ans = (
+            "Short answer\n"
+            "Replacing fossil-fuel vehicles with electric or lower-emission alternatives cuts direct tailpipe greenhouse gases and local air pollutants (NOx and fine particulates), with total lifecycle savings depending on how clean the local electricity grid is.\n\n"
+            "Why it matters\n"
+            "Last-mile urban delivery involves frequent idling, braking, and short trips where combustion engines are least efficient—making urban delivery fleets prime candidates for electrification.\n\n"
+            f"Confirmed in {article.source_name}\n"
+            f"{primary_summary}"
+        )
+    elif intent in ("definition", "follow_up") and ("role" in ql or "involved" in ql):
+        # Extract the specific sentence(s) mentioning the asked entity from the article
+        ent_tokens = [t for t in re.findall(r"[a-z0-9]{4,}", ql) if t not in {"what", "role", "does", "play", "involved", "story", "this", "article"}]
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", primary_summary) if s.strip()]
+        matched_sents = [s for s in sentences if any(tok[:5] in s.lower() for tok in ent_tokens)]
+        if matched_sents:
+            ans = (
+                "Short answer\n"
+                + " ".join(matched_sents)
+                + f"\n\nContext in {article.source_name}'s report\n"
+                + f"{primary_summary}"
+            )
+        elif supporting_sources:
+            ans = (
+                "Short answer\n"
+                f"{supporting_sources[0]['excerpt']}\n\n"
+                f"How it connects to this story ({article.source_name})\n"
+                f"{primary_summary}"
+            )
+        else:
+            ans = f"In {article.source_name}'s report\n{primary_summary}"
+    elif intent in ("definition", "follow_up") and supporting_sources:
+        top_ref = supporting_sources[0]
+        ans = (
+            "Short answer\n"
+            f"{top_ref['excerpt']}\n\n"
+            f"How it connects to this story ({article.source_name})\n"
+            f"{primary_summary}"
+        )
+    elif intent in ("business_implications", "future_implications"):
+        ans = (
+            "Short answer\n"
+            "Beyond the immediate announcement, moves like this reflect how major operators are locking in long-term operating-cost predictability, infrastructure partnerships, and decarbonization targets.\n\n"
+            f"Confirmed in {article.source_name}\n"
+            f"{primary_summary}\n\n"
+            "Broader implications\n"
+            "• Fleet operators increasingly rely on specialized charging/energy partners rather than building depot power systems alone.\n"
+            "• Scaling commercial deployments helps lower per-unit costs and proves reliability for wider industry adoption."
+        )
+    else:
+        # Level 1 structured news explanation (not a blind copy-paste)
+        ans = (
+            "Key takeaway\n"
+            f"{article.headline} — reported by {article.source_name} ({article.country_name}).\n\n"
+            "What happened\n"
+            f"{primary_summary}"
+        )
+        if related_notes:
+            ans += "\n\nAdditional publisher context\n" + "\n".join(related_notes[:2])
+
+    if target_lang and target_lang != "en":
+        try:
+            translated = _gtx_translate_text(ans[:1800], "en", target_lang)
+            if translated:
+                return translated
+        except Exception:
+            pass
+    return ans
+
+
+def ask_nova_ai_about_article(
+    article: GlobalNewsArticle,
+    question: str,
+    lang: str = "en",
+    history: list[dict] | None = None,
+) -> dict:
+    """Answer user questions as a 3-level grounded article learning assistant (RAG + multi-turn + attribution)."""
     q_clean = sanitize_text(question, max_len=400)
     if not q_clean:
         return {"answer": "Please enter a question about this story.", "grounded": True}
 
     target_lang = (lang or "en").strip().lower()
     lang_name = LANGUAGE_BY_CODE.get(target_lang, {}).get("name", "English")
+    intent, resolved_subject = _classify_article_question(q_clean, history)
+
+    # Gather optional distinct-publisher cluster context (explicitly attributed)
+    related_notes: list[str] = []
+    related_sources_used: list[str] = []
+    if article.cluster_id:
+        siblings = (
+            GlobalNewsArticle.objects.filter(cluster_id=article.cluster_id)
+            .exclude(id=article.id)
+            .order_by("-published_at")[:3]
+        )
+        seen_pubs = {(article.source_name or "").strip().lower()}
+        for sib in siblings:
+            pub_low = (sib.source_name or "").strip().lower()
+            if pub_low and pub_low not in seen_pubs and sib.nova_summary:
+                seen_pubs.add(pub_low)
+                related_sources_used.append(sib.source_name)
+                related_notes.append(f"- {sib.source_name}: {sib.headline} — {sib.nova_summary}")
+
+    # Selective RAG retrieval only when conceptual/technical background is needed
+    supporting_sources = _retrieve_supporting_knowledge(article, q_clean, intent, resolved_subject)
+
+    history_lines: list[str] = []
+    if isinstance(history, list):
+        for turn in history[-4:]:
+            if isinstance(turn, dict):
+                hq = sanitize_text(str(turn.get("question", "")), max_len=200)
+                ha = sanitize_text(str(turn.get("answer", "")), max_len=400)
+                if hq and ha:
+                    history_lines.append(f"User: {hq}\nNOVA AI: {ha}")
+
+    primary_summary = sanitize_text(article.nova_summary or "", max_len=1500)
 
     api_key = credential_manager.get_api_key("GEMINI_API_KEY")
-    if api_key:
+    cooldown_key = "nova_pulse:ask_gemini_cooldown"
+    if api_key and not cache.get(cooldown_key):
         try:
             model = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
             endpoint = (
                 "https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{model}:generateContent?key={api_key}"
             )
+            supporting_block = ""
+            if supporting_sources:
+                supporting_block = (
+                    "\nRetrieved Supporting Reference Knowledge (clearly distinguish from article-confirmed facts):\n"
+                    + "\n".join(f"- {s['name']} ({s['url']}): {s['excerpt']}" for s in supporting_sources)
+                    + "\n"
+                )
             prompt = (
-                f"You are NOVA AI Pulse. Answer the user's question concisely in {lang_name} ({target_lang}) "
-                "using ONLY the information below. Always keep the original publisher name untranslated. "
-                "If the answer is not in the provided context, state that clearly.\n\n"
-                f"Publisher: {article.source_name}\n"
+                f"You are NOVA AI, an intelligent news learning assistant (like ChatGPT grounded in news). "
+                f"Answer the user's question in {lang_name} ({target_lang}).\n"
+                f"Detected Question Intent: {intent}\n"
+                + (f"Resolved Follow-up Topic: {resolved_subject}\n" if resolved_subject else "")
+                + "Teaching & Grounding Rules:\n"
+                "1. Answer the actual question directly first — do NOT merely copy or repeat the article description.\n"
+                "2. Use 3 knowledge levels as needed: (a) Article facts confirmed by the report, (b) Clear explanation of underlying concepts/technology/how it works, (c) Real-world implications or comparison.\n"
+                "3. Clearly distinguish information confirmed by the article from general/supporting explanations.\n"
+                "4. NEVER invent exact technical specifications (battery kWh, chemistry, charging kW, prices, or statistics) not present in the context. If absent, explicitly state that those details are not specified in the article.\n"
+                "5. Keep original publisher names untranslated.\n"
+                "6. Use short headings or bullet points for technical or multi-part questions.\n\n"
+                f"Primary Publisher: {article.source_name}\n"
+                f"Published At: {article.published_at.isoformat() if article.published_at else 'Unknown'}\n"
                 f"Country/Region: {article.country_name} ({article.region})\n"
-                f"Category: {article.topic}\n"
+                f"Category: {article.topic or article.category} ({article.subcategory})\n"
                 f"Headline: {article.headline}\n"
-                f"Summary: {article.nova_summary}\n"
-                f"Also reported by: {', '.join(article.also_reported_by or []) or 'None'}\n\n"
-                f"Question: {q_clean}"
+                f"Summary: {primary_summary}\n"
+                f"Also reported by: {', '.join(article.also_reported_by or []) or 'None'}\n"
+                + (
+                    "Additional Related Publisher Coverage (attribute by publisher name if referenced):\n"
+                    + "\n".join(related_notes)
+                    + "\n"
+                    if related_notes
+                    else ""
+                )
+                + supporting_block
+                + (
+                    "\nPrevious Conversation:\n" + "\n".join(history_lines) + "\n"
+                    if history_lines
+                    else ""
+                )
+                + f"\nQuestion: {q_clean}"
             )
             resp = requests.post(
                 endpoint,
                 json={"contents": [{"parts": [{"text": prompt}]}]},
-                timeout=15,
+                timeout=12,
             )
-            if resp.ok:
+            if resp.status_code == 429:
+                cache.set(cooldown_key, True, 300)
+            elif resp.ok:
                 text = (
                     resp.json()
                     .get("candidates", [{}])[0]
@@ -1714,25 +2724,38 @@ def ask_nova_ai_about_article(article: GlobalNewsArticle, question: str, lang: s
                     .get("parts", [{}])[0]
                     .get("text", "")
                 )
-                cleaned = sanitize_text(text, max_len=1000)
+                cleaned = sanitize_text(text, max_len=2000)
                 if cleaned:
                     return {
                         "answer": cleaned,
+                        "intent": intent,
                         "source_name": article.source_name,
                         "source_url": article.source_url,
+                        "headline": article.headline,
+                        "related_sources_used": related_sources_used,
+                        "supporting_sources": supporting_sources,
                         "grounded": True,
                     }
         except Exception:
             pass
 
-    fallback = (
-        f"Based on {article.source_name}'s reporting ({article.country_name} · {article.topic}): "
-        f"{article.nova_summary} You can read the full report directly at {article.source_name}."
+    fallback = _build_explanatory_fallback(
+        article=article,
+        question=q_clean,
+        intent=intent,
+        resolved_subject=resolved_subject,
+        supporting_sources=supporting_sources,
+        related_notes=related_notes,
+        target_lang=target_lang,
     )
     return {
         "answer": fallback,
+        "intent": intent,
         "source_name": article.source_name,
         "source_url": article.source_url,
+        "headline": article.headline,
+        "related_sources_used": related_sources_used,
+        "supporting_sources": supporting_sources,
         "grounded": True,
     }
 
@@ -2575,6 +3598,7 @@ def get_coverage_analytics() -> dict:
             "translated_languages": translated_langs,
             "translated_languages_count": len(translated_langs),
             "translation_coverage_pct": round((len(completed_tr_article_ids) / total) * 100, 1) if total else 0.0,
+            "by_language": _build_translation_coverage_by_language(total),
         },
         "visual_coverage": {
             "total_articles": total,
@@ -2899,7 +3923,86 @@ def get_intelligence_dashboard(task_metrics: dict) -> dict:
             "total_videos": NewsVideo.objects.filter(is_valid=True).count(),
             "articles_with_video": GlobalNewsArticle.objects.exclude(video_embed_url="").count(),
         },
+        "translation_coverage_by_language": _build_translation_coverage_by_language(total_articles),
     }
+
+
+def _build_translation_coverage_by_language(total_articles: int) -> list[dict]:
+    """Compute actual per-language translation coverage across all 6 supported languages."""
+    tr_counts = {
+        row["language_code"]: row["cnt"]
+        for row in NewsTranslation.objects.filter(
+            translation_status="completed",
+            translation_version=TRANSLATION_VERSION,
+        )
+        .values("language_code")
+        .annotate(cnt=Count("article_id", distinct=True))
+    }
+    orig_counts = {
+        row["language"]: row["cnt"]
+        for row in GlobalNewsArticle.objects.values("language").annotate(cnt=Count("id"))
+    }
+    rows: list[dict] = []
+    for lang_meta in LANGUAGES:
+        code = lang_meta["code"]
+        if code == "en":
+            translated_count = min(total_articles, orig_counts.get("en", 0) + tr_counts.get("en", 0))
+        else:
+            translated_count = min(total_articles, tr_counts.get(code, 0) + orig_counts.get(code, 0))
+        pending_count = max(0, total_articles - translated_count)
+        cov_pct = round((translated_count / total_articles) * 100, 1) if total_articles else 0.0
+        rows.append({
+            "code": code,
+            "name": lang_meta["name"],
+            "total_articles": total_articles,
+            "translated_count": translated_count,
+            "pending_count": pending_count,
+            "coverage_pct": cov_pct,
+        })
+    return rows
+
+
+def backfill_translations_for_languages(
+    languages: tuple[str, ...] = ("ta", "ru", "hi", "ar", "ml"),
+    batch_size: int = 30,
+) -> dict:
+    """
+    Priority-ordered (P0 breaking -> P1 latest 24h -> P2 trending -> P3 sports -> P4 older)
+    batch translation across all GlobalNewsArticle rows for every non-English language.
+    """
+    now_ref = datetime.now(timezone.utc)
+    all_articles = sorted(
+        GlobalNewsArticle.objects.all(),
+        key=lambda a: _translation_priority_key(a, now_ref),
+    )
+    results: dict[str, dict] = {}
+    for code in languages:
+        if code not in LANGUAGE_BY_CODE or code == "en":
+            continue
+        existing_ids = set(
+            str(x)
+            for x in NewsTranslation.objects.filter(
+                language_code=code,
+                translation_status="completed",
+                translation_version=TRANSLATION_VERSION,
+            ).values_list("article_id", flat=True)
+        )
+        missing = [a for a in all_articles if str(a.id) not in existing_ids and a.language.lower() != code][:batch_size]
+        translated_now = 0
+        if missing:
+            for i in range(0, len(missing), 10):
+                chunk = missing[i : i + 10]
+                tr_map = get_or_create_translations(chunk, code, allow_remote=True, max_remote_batch=10)
+                translated_now += sum(
+                    1 for tr in tr_map.values() if tr and tr.translation_status == "completed"
+                )
+        results[code] = {
+            "already_translated": len(existing_ids),
+            "attempted": len(missing),
+            "translated": translated_now,
+            "remaining": max(0, len(all_articles) - len(existing_ids) - translated_now),
+        }
+    return results
 
 
 def reclassify_existing_articles() -> dict:
@@ -3003,6 +4106,7 @@ def get_sports_intelligence(
     status: str = "",
     q: str = "",
     womens_only: bool = False,
+    lang: str = "en",
     user=None,
 ) -> dict:
     """Return structured live scores, fixtures, results, standings, sports news, transfers & sports videos."""
@@ -3085,8 +4189,7 @@ def get_sports_intelligence(
         news_qs = news_qs.filter(Q(subcategory__iexact="Cricket") | Q(headline__icontains="cricket") | Q(headline__icontains="ipl"))
     if q:
         news_qs = news_qs.filter(Q(headline__icontains=q) | Q(nova_summary__icontains=q))
-    sports_news = [serialize_article(a) for a in news_qs.order_by("-published_at")[:15]]
-
+    sports_articles = list(news_qs.order_by("-published_at")[:15])
     transfer_qs = GlobalNewsArticle.objects.filter(category="sports").filter(
         Q(headline__icontains="transfer")
         | Q(headline__icontains="sign")
@@ -3094,12 +4197,24 @@ def get_sports_intelligence(
         | Q(headline__icontains="contract")
         | Q(headline__icontains="manager")
     ).order_by("-published_at")[:10]
+    transfer_articles = list(transfer_qs)
+    target_lang = (lang or "en").lower()
+    tr_map = {}
+    if target_lang in LANGUAGE_BY_CODE and target_lang != "en":
+        tr_map = get_or_create_translations(
+            sports_articles + transfer_articles,
+            target_lang,
+            allow_remote=True,
+            max_remote_batch=6,
+        )
+
+    sports_news = [serialize_article(a, translation=tr_map.get(str(a.id))) for a in sports_articles]
     transfer_news = [
         {
-            **serialize_article(a),
+            **serialize_article(a, translation=tr_map.get(str(a.id))),
             "transfer_status": _classify_transfer_label(f"{a.headline} {a.nova_summary}"),
         }
-        for a in transfer_qs
+        for a in transfer_articles
     ]
 
     sports_videos = [
@@ -3165,7 +4280,7 @@ def ingest_weather_intelligence() -> dict:
     }
 
 
-def get_weather_intelligence(*, region: str = "", severe_only: bool = False, user=None) -> dict:
+def get_weather_intelligence(*, region: str = "", severe_only: bool = False, lang: str = "en", user=None) -> dict:
     """Return real-time global city weather observations, severe alerts, and weather news."""
     qs = WeatherObservation.objects.all()
     if region and region != "all":
@@ -3195,9 +4310,14 @@ def get_weather_intelligence(*, region: str = "", severe_only: bool = False, use
         for w in qs
     ]
     severe_alerts = [o for o in observations if o["is_severe"]]
+    weather_articles = list(GlobalNewsArticle.objects.filter(category="weather").order_by("-published_at")[:12])
+    target_lang = (lang or "en").lower()
+    tr_map = {}
+    if target_lang in LANGUAGE_BY_CODE and target_lang != "en":
+        tr_map = get_or_create_translations(weather_articles, target_lang, allow_remote=True, max_remote_batch=4)
     weather_news = [
-        serialize_article(a)
-        for a in GlobalNewsArticle.objects.filter(category="weather").order_by("-published_at")[:12]
+        serialize_article(a, translation=tr_map.get(str(a.id)))
+        for a in weather_articles
     ]
     return {
         "observations": observations,

@@ -11,8 +11,10 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { ErrorState } from '@/components/common/ErrorState';
 import { Compass, Flame, TrendingUp } from 'lucide-react';
 import { api } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 export default function DiscoverPage() {
+  const { t } = useI18n();
   const { posts, isLoading, isError, hasMore, loadMore, refetch } = useFeed('discover');
 
   // Fetch trending topics for horizontal discovery chips
@@ -31,10 +33,10 @@ export default function DiscoverPage() {
   return (
     <div>
       <header className="sticky top-0 z-30 bg-background/80 backdrop-blur border-b border-border px-4 py-3.5 flex items-center justify-between">
-        <h1 className="text-lg font-bold tracking-tight text-foreground">Discover</h1>
+        <h1 className="text-lg font-bold tracking-tight text-foreground">{t('discover.title')}</h1>
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
           <Compass className="w-3.5 h-3.5 text-primary" />
-          <span>Trending Posts</span>
+          <span>{t('right.trending')}</span>
         </div>
       </header>
 

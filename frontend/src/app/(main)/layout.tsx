@@ -1,16 +1,23 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { RightSidebar } from '@/components/layout/RightSidebar';
 import { MobileNav } from '@/components/layout/MobileNav';
 import { PostComposer } from '@/components/post/PostComposer';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuthStore } from '@/store/auth';
+import { useI18n } from '@/lib/i18n';
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   const [composeOpen, setComposeOpen] = useState(false);
+  const pathname = usePathname();
+  const isMessagesRoute = pathname?.startsWith('/messages');
+  const isBookmarksRoute = pathname?.startsWith('/bookmarks');
+  const isPulseArticleRoute = pathname?.startsWith('/pulse/article/');
   const { initialize } = useAuthStore();
+  const { t, dir } = useI18n();
 
   useEffect(() => {
     initialize();
@@ -23,12 +30,23 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
         <Sidebar onOpenCompose={() => setComposeOpen(true)} />
 
         {/* Central Content Area */}
-        <main className="flex-1 min-w-0 max-w-2xl border-r border-border min-h-screen pb-16 md:pb-0">
+        <main
+          dir={dir}
+          className={`flex-1 min-w-0 border-r border-border min-h-screen pb-16 md:pb-0 ${
+            isMessagesRoute
+              ? 'max-w-5xl'
+              : isPulseArticleRoute
+              ? 'max-w-4xl mx-auto'
+              : isBookmarksRoute
+              ? 'max-w-3xl mx-auto'
+              : 'max-w-2xl'
+          }`}
+        >
           {children}
         </main>
 
         {/* Right Sidebar (Trends, suggestions) */}
-        <RightSidebar />
+        {!isMessagesRoute && !isBookmarksRoute && !isPulseArticleRoute && <RightSidebar />}
       </div>
 
       {/* Mobile Bottom Navigation */}
@@ -38,7 +56,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
       <Dialog open={composeOpen} onOpenChange={setComposeOpen}>
         <DialogContent className="sm:max-w-lg p-0 bg-card border-border overflow-hidden">
           <DialogHeader className="p-4 pb-0">
-            <DialogTitle className="text-base font-semibold">Create Post</DialogTitle>
+            <DialogTitle className="text-base font-semibold">{t('nav.create_post')}</DialogTitle>
           </DialogHeader>
           <PostComposer
             onPostCreated={() => {

@@ -10,10 +10,12 @@ import { Label } from '@/components/ui/label';
 import { loginUser } from '@/lib/auth';
 import { useAuthStore } from '@/store/auth';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
+import { useI18n } from '@/lib/i18n';
 
 export default function LoginPage() {
   const router = useRouter();
   const { setUser } = useAuthStore();
+  const { t, dir } = useI18n();
   const [usernameOrEmail, setUsernameOrEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -47,10 +49,10 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       <div className="text-center space-y-1.5">
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">Welcome back</h1>
-        <p className="text-xs text-muted-foreground">Sign in to your NOVA account to continue</p>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('auth.welcome_back')}</h1>
+        <p className="text-xs text-muted-foreground">{t('auth.sign_in_subtitle')}</p>
       </div>
 
       {error && (
@@ -62,14 +64,14 @@ export default function LoginPage() {
       {/* Firebase Google Sign-In */}
       <div className="space-y-4">
         <GoogleAuthButton
-          label="Sign in with Google"
+          label={t('auth.sign_in_google')}
           onError={(msg) => setError(msg)}
         />
 
         <div className="relative flex items-center justify-center">
           <div className="border-t border-border/80 w-full" />
           <span className="bg-background px-3 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold shrink-0">
-            or continue with email
+            {t('auth.or_continue_email')}
           </span>
           <div className="border-t border-border/80 w-full" />
         </div>
@@ -77,11 +79,11 @@ export default function LoginPage() {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="identity">Username or Email</Label>
+          <Label htmlFor="identity">{t('auth.username_or_email')}</Label>
           <Input
             id="identity"
             type="text"
-            placeholder="Enter your username or email"
+            placeholder={t('auth.enter_username_email')}
             value={usernameOrEmail}
             onChange={(e) => setUsernameOrEmail(e.target.value)}
             disabled={isLoading}
@@ -92,12 +94,12 @@ export default function LoginPage() {
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <Label htmlFor="password">Password</Label>
+            <Label htmlFor="password">{t('auth.password')}</Label>
             <Link
               href="/forgot-password"
               className="text-xs text-primary hover:underline font-medium"
             >
-              Forgot password?
+              {t('auth.forgot_password')}
             </Link>
           </div>
           <Input
@@ -120,18 +122,18 @@ export default function LoginPage() {
           {isLoading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin mr-2" />
-              Signing in...
+              {t('auth.signing_in')}
             </>
           ) : (
-            'Sign In'
+            t('auth.sign_in_btn')
           )}
         </Button>
       </form>
 
       <div className="text-center text-xs text-muted-foreground">
-        Don&apos;t have an account?{' '}
+        {t('auth.no_account')}{' '}
         <Link href="/register" className="text-primary font-semibold hover:underline">
-          Create one now
+          {t('auth.create_account')}
         </Link>
       </div>
     </div>

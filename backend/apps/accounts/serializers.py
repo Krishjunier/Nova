@@ -72,6 +72,12 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'email', 'follower_count', 'following_count', 'post_count', 'created_at']
 
+    def validate_preferred_language(self, value):
+        val = (value or '').strip().lower()
+        if val not in {'en', 'ta', 'ru', 'hi', 'ar', 'ml'}:
+            raise serializers.ValidationError("Unsupported language. Choose from: en, ta, ru, hi, ar, ml.")
+        return val
+
     def to_internal_value(self, data):
         if hasattr(data, 'copy'):
             mutable = data.copy()
@@ -124,10 +130,15 @@ class UserProfileSerializer(serializers.ModelSerializer):
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     password_confirm = serializers.CharField(write_only=True)
+    preferred_language = serializers.ChoiceField(
+        choices=[('en', 'English'), ('ta', 'Tamil'), ('ru', 'Russian'), ('hi', 'Hindi'), ('ar', 'Arabic'), ('ml', 'Malayalam')],
+        required=False,
+        default='en',
+    )
 
     class Meta:
         model = User
-        fields = ['username', 'email', 'display_name', 'password', 'password_confirm']
+        fields = ['username', 'email', 'display_name', 'password', 'password_confirm', 'preferred_language']
 
     def validate(self, attrs):
         if attrs['password'] != attrs['password_confirm']:
@@ -136,11 +147,13 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data.pop('password_confirm')
+        preferred_language = validated_data.pop('preferred_language', 'en') or 'en'
         user = User.objects.create_user(
             username=validated_data['username'].lower().strip(),
             email=validated_data['email'].lower().strip(),
             password=validated_data['password'],
-            display_name=validated_data.get('display_name', '').strip() or validated_data['username'].strip()
+            display_name=validated_data.get('display_name', '').strip() or validated_data['username'].strip(),
+            preferred_language=preferred_language,
         )
         return user
 

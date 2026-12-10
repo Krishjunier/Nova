@@ -21,9 +21,11 @@ import { UserAvatar } from '@/components/user/UserAvatar';
 import { FollowButton } from '@/components/user/FollowButton';
 import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/common/EmptyState';
+import { useI18n } from '@/lib/i18n';
 
 function SearchContent() {
   const router = useRouter();
+  const { t } = useI18n();
   const searchParams = useSearchParams();
   const initialQ = searchParams.get('q') || '';
   const initialType = searchParams.get('type') || 'top';
@@ -47,11 +49,11 @@ function SearchContent() {
   } = useSearch(initialQ, initialType);
 
   const tabs = [
-    { id: 'top', label: 'Top' },
-    { id: 'latest', label: 'Latest' },
-    { id: 'people', label: 'People' },
-    { id: 'media', label: 'Media' },
-    { id: 'hashtags', label: 'Hashtags' },
+    { id: 'top', label: t('search.top') },
+    { id: 'latest', label: t('search.latest') },
+    { id: 'people', label: t('search.people') },
+    { id: 'media', label: t('search.media') },
+    { id: 'hashtags', label: t('search.hashtags') },
   ];
 
   const handleSelectQuery = (text: string, type = 'top') => {
@@ -73,7 +75,7 @@ function SearchContent() {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search users, posts, or #hashtags..."
+            placeholder={t('search.placeholder')}
             className="pl-10 pr-9 rounded-full bg-secondary/50 border-border text-sm"
           />
           {query && (

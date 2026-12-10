@@ -484,16 +484,10 @@ EDITORIAL_LABELS = [
 LANGUAGES = [
     {"code": "en", "name": "English"},
     {"code": "ta", "name": "Tamil (தமிழ்)"},
+    {"code": "ru", "name": "Russian (Русский)"},
     {"code": "hi", "name": "Hindi (हिन्दी)"},
-    {"code": "te", "name": "Telugu (తెలుగు)"},
-    {"code": "ja", "name": "Japanese (日本語)"},
-    {"code": "fr", "name": "French (Français)"},
-    {"code": "de", "name": "German (Deutsch)"},
-    {"code": "es", "name": "Spanish (Español)"},
     {"code": "ar", "name": "Arabic (العربية)"},
-    {"code": "pt", "name": "Portuguese (Português)"},
-    {"code": "ko", "name": "Korean (한국어)"},
-    {"code": "zh", "name": "Chinese (中文)"},
+    {"code": "ml", "name": "Malayalam (മലയാളം)"},
 ]
 
 LANGUAGE_BY_CODE = {l["code"]: l for l in LANGUAGES}

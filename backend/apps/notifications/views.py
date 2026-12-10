@@ -1,7 +1,7 @@
 import json
 import time
 from django.http import StreamingHttpResponse
-from rest_framework import permissions, views, status
+from rest_framework import permissions, views, status, renderers
 from rest_framework.response import Response
 from .models import Notification
 from .services import (
@@ -116,8 +116,17 @@ def sse_event_stream(user):
         count += 1
 
 
+class EventStreamRenderer(renderers.BaseRenderer):
+    media_type = 'text/event-stream'
+    format = 'event-stream'
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
 class NotificationSSEView(views.APIView):
     permission_classes = [permissions.AllowAny]
+    renderer_classes = [EventStreamRenderer]
 
     def get(self, request):
         if not request.user.is_authenticated:

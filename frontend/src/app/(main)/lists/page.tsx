@@ -10,9 +10,11 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { useI18n } from '@/lib/i18n';
 
 export default function ListsPage() {
   const { user } = useAuthStore();
+  const { t } = useI18n();
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -46,7 +48,7 @@ export default function ListsPage() {
   return (
     <div>
       <header className="sticky top-0 z-30 bg-background/80 backdrop-blur border-b border-border px-4 py-3.5 flex items-center justify-between">
-        <h1 className="text-lg font-bold tracking-tight text-foreground">Lists</h1>
+        <h1 className="text-lg font-bold tracking-tight text-foreground">{t('lists.title')}</h1>
         <Button
           size="sm"
           onClick={() => setCreateOpen(true)}

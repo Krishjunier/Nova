@@ -190,21 +190,24 @@ def _request_with_retry(url: str, params: dict = None, headers: dict = None, tim
 
 
 def _parse_pub_date(raw_date: str) -> datetime:
+    now = datetime.now(timezone.utc)
     if not raw_date:
-        return datetime.now(timezone.utc)
+        return now
     try:
         dt = parsedate_to_datetime(raw_date)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
+        dt_utc = dt.astimezone(timezone.utc)
+        return now if dt_utc > now else dt_utc
     except Exception:
         pass
     for fmt in ("%Y%m%dT%H%M%SZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
         try:
-            return datetime.strptime(raw_date.strip(), fmt).replace(tzinfo=timezone.utc)
+            dt_utc = datetime.strptime(raw_date.strip(), fmt).replace(tzinfo=timezone.utc)
+            return now if dt_utc > now else dt_utc
         except Exception:
             continue
-    return datetime.now(timezone.utc)
+    return now
 
 
 GDELT_CATEGORY_QUERIES = [

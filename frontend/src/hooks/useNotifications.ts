@@ -4,9 +4,11 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
+import { useAuthStore } from '@/store/auth';
 
 export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'mentions' = 'all') {
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
   const [unreadCount, setUnreadCount] = useState(0);
   const [permission, setPermission] = useState<NotificationPermission>('default');
   const wsRef = useRef<WebSocket | null>(null);
@@ -39,6 +41,10 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
 
   // Fetch initial unread count
   useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      return;
+    }
     api.get('/api/notifications/unread-count/')
       .then((res) => {
         if (typeof res.data?.unread_count === 'number') {
@@ -46,11 +52,11 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
         }
       })
       .catch(() => {});
-  }, []);
+  }, [user]);
 
   // Fetch notifications list
   const { data: notifications, isLoading, error, refetch } = useQuery({
-    queryKey: ['notifications', filterType],
+    queryKey: ['notifications', filterType, user?.id],
     queryFn: async () => {
       const url = filterType === 'all'
         ? '/api/notifications/'
@@ -58,10 +64,12 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
       const res = await api.get(url);
       return res.data?.results || (Array.isArray(res.data) ? res.data : []);
     },
+    enabled: !!user,
   });
 
   // Connect to WebSocket notification stream with SSE fallback
   useEffect(() => {
+    if (!user) return;
     let ws: WebSocket | null = null;
     let sse: EventSource | null = null;
     let isCleanedUp = false;
@@ -72,6 +80,12 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
     try {
       ws = new WebSocket(`${wsUrl}/ws/notifications/`);
       wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (isCleanedUp && ws && ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
+      };
 
       ws.onmessage = (event) => {
         try {
@@ -145,10 +159,12 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
 
     return () => {
       isCleanedUp = true;
-      if (ws) ws.close();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
       if (sse) sse.close();
     };
-  }, [queryClient]);
+  }, [queryClient, user]);
 
   const markAsRead = useCallback(async (id: string) => {
     try {

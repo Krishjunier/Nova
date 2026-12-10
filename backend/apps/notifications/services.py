@@ -471,17 +471,26 @@ def get_notification_analytics(user_id: str) -> dict:
 
 
 def get_unread_count(user_id: str) -> int:
-    col = get_notifications_col()
-    return col.count_documents({'recipient_id': str(user_id), 'is_read': False})
+    try:
+        col = get_notifications_col()
+        return col.count_documents({'recipient_id': str(user_id), 'is_read': False})
+    except Exception:
+        try:
+            return Notification.objects.filter(recipient_id=user_id, is_read=False).count()
+        except Exception:
+            return 0
 
 
 def mark_notification_read(user_id: str, notification_id: str, username: str = None):
-    col = get_notifications_col()
-    now_iso = datetime.now(timezone.utc).isoformat()
-    col.update_one(
-        {'_id': str(notification_id), 'recipient_id': str(user_id)},
-        {'$set': {'is_read': True, 'delivery_status': 'read', 'read_at': now_iso}}
-    )
+    try:
+        col = get_notifications_col()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        col.update_one(
+            {'_id': str(notification_id), 'recipient_id': str(user_id)},
+            {'$set': {'is_read': True, 'delivery_status': 'read', 'read_at': now_iso}}
+        )
+    except Exception:
+        pass
 
     try:
         Notification.objects.filter(id=notification_id, recipient_id=user_id).update(is_read=True)
@@ -494,12 +503,15 @@ def mark_notification_read(user_id: str, notification_id: str, username: str = N
 
 
 def mark_all_notifications_read(user_id: str, username: str = None):
-    col = get_notifications_col()
-    now_iso = datetime.now(timezone.utc).isoformat()
-    col.update_many(
-        {'recipient_id': str(user_id), 'is_read': False},
-        {'$set': {'is_read': True, 'delivery_status': 'read', 'read_at': now_iso}}
-    )
+    try:
+        col = get_notifications_col()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        col.update_many(
+            {'recipient_id': str(user_id), 'is_read': False},
+            {'$set': {'is_read': True, 'delivery_status': 'read', 'read_at': now_iso}}
+        )
+    except Exception:
+        pass
 
     try:
         Notification.objects.filter(recipient_id=user_id, is_read=False).update(is_read=True)

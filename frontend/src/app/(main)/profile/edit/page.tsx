@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
+import { useI18n } from '@/lib/i18n';
 
 interface CropTarget {
   type: 'avatar' | 'banner';
@@ -220,6 +221,7 @@ export default function EditProfilePage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user, setUser, isLoading: authLoading } = useAuthStore();
+  const { t } = useI18n();
 
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
@@ -402,7 +404,7 @@ export default function EditProfilePage() {
             >
               <X className="w-4 h-4" />
             </Link>
-            <h1 className="text-base font-bold text-foreground">Edit profile</h1>
+            <h1 className="text-base font-bold text-foreground">{t('profile.edit_profile')}</h1>
           </div>
 
           <Button
@@ -414,10 +416,10 @@ export default function EditProfilePage() {
             {isSaving ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                Saving
+                {t('profile.saving')}
               </>
             ) : (
-              'Save'
+              t('common.save')
             )}
           </Button>
         </header>
@@ -501,7 +503,7 @@ export default function EditProfilePage() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="displayName" className="text-xs font-semibold text-muted-foreground">
-                Name
+                {t('profile.name')}
               </Label>
               <span className="text-[11px] text-muted-foreground">
                 {displayName.length} / 100
@@ -523,7 +525,7 @@ export default function EditProfilePage() {
           {/* Username */}
           <div className="space-y-1.5">
             <Label htmlFor="username" className="text-xs font-semibold text-muted-foreground">
-              Username
+              {t('auth.username')}
             </Label>
             <div className="relative">
               <AtSign className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -545,7 +547,7 @@ export default function EditProfilePage() {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="bio" className="text-xs font-semibold text-muted-foreground">
-                Bio
+                {t('profile.bio')}
               </Label>
               <span className="text-[11px] text-muted-foreground">
                 {bio.length} / 500
@@ -566,7 +568,7 @@ export default function EditProfilePage() {
           {/* Location */}
           <div className="space-y-1.5">
             <Label htmlFor="location" className="text-xs font-semibold text-muted-foreground">
-              Location
+              {t('profile.location')}
             </Label>
             <div className="relative">
               <MapPin className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -584,7 +586,7 @@ export default function EditProfilePage() {
           {/* Website */}
           <div className="space-y-1.5">
             <Label htmlFor="website" className="text-xs font-semibold text-muted-foreground">
-              Website
+              {t('profile.website')}
             </Label>
             <div className="relative">
               <LinkIcon className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />

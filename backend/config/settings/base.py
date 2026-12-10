@@ -191,6 +191,7 @@ CELERY_TASK_ROUTES = {
     'apps.feed.tasks.ingest_sports_intelligence': {'queue': 'ingest'},
     'apps.feed.tasks.ingest_weather_intelligence': {'queue': 'ingest'},
     'apps.feed.tasks.ingest_video_intelligence': {'queue': 'ingest'},
+    'apps.feed.tasks.backfill_translations': {'queue': 'translation'},
     'apps.feed.tasks.generate_scheduled_briefing': {'queue': 'briefing'},
     'apps.feed.tasks.translate_articles': {'queue': 'translation'},
 }
@@ -230,6 +231,10 @@ CELERY_BEAT_SCHEDULE = {
     'pulse-videos-15m': {
         'task': 'apps.feed.tasks.ingest_video_intelligence',
         'schedule': 900.0,
+    },
+    'pulse-translation-backfill-5m': {
+        'task': 'apps.feed.tasks.backfill_translations',
+        'schedule': 300.0,
     },
     # 6:00 AM IST = 00:30 UTC
     'pulse-briefing-morning-ist': {

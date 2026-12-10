@@ -6,6 +6,7 @@ import { useAuthStore } from '@/store/auth';
 import { UserAvatar } from '@/components/user/UserAvatar';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 interface PostComposerProps {
   onPostCreated?: (newPost: any) => void;
@@ -16,11 +17,13 @@ interface PostComposerProps {
 
 export const PostComposer: React.FC<PostComposerProps> = ({
   onPostCreated,
-  placeholder = "What's happening in your universe?",
+  placeholder,
   parentId,
   isReply = false,
 }) => {
   const { user } = useAuthStore();
+  const { t } = useI18n();
+  const effectivePlaceholder = placeholder || t('post.whats_happening');
   const [content, setContent] = useState('');
   const [mediaFiles, setMediaFiles] = useState<{ id: string; url: string; file: File }[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -90,7 +93,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          placeholder={placeholder}
+          placeholder={effectivePlaceholder}
           rows={3}
           className="w-full bg-transparent resize-none border-none outline-none text-foreground placeholder:text-muted-foreground text-sm leading-relaxed"
           maxLength={maxChars}
@@ -156,7 +159,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               }}
             >
               <Image className="w-4 h-4" />
-              <span>Image</span>
+              <span>{t('post.image')}</span>
             </Button>
             <Button
               type="button"
@@ -171,7 +174,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               }}
             >
               <Video className="w-4 h-4" />
-              <span>Video</span>
+              <span>{t('post.video')}</span>
             </Button>
             <Button
               type="button"
@@ -186,7 +189,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               }}
             >
               <Music className="w-4 h-4" />
-              <span>Audio</span>
+              <span>{t('post.audio')}</span>
             </Button>
           </div>
 
@@ -202,10 +205,10 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                  Posting...
+                  {t('post.posting')}
                 </>
               ) : (
-                isReply ? 'Reply' : 'Post'
+                isReply ? t('common.reply') : t('nav.post')
               )}
             </Button>
           </div>

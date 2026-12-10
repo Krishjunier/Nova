@@ -166,7 +166,26 @@ class NexusSavedNewsListView(APIView):
             if has_next and page_items
             else None
         )
-        results = [serialize_article(s.article, bookmarked=True) for s in page_items]
+        lang = (
+            request.query_params.get("lang")
+            or getattr(request.user, "preferred_language", "en")
+            or "en"
+        ).strip().lower()
+        articles_list = [s.article for s in page_items]
+        tr_map = (
+            get_or_create_translations(articles_list, lang, allow_remote=False)
+            if lang != "en"
+            else {}
+        )
+        results = [
+            serialize_article(
+                s.article,
+                bookmarked=True,
+                translation=tr_map.get(str(s.article.id)),
+                requested_lang=lang,
+            )
+            for s in page_items
+        ]
         overlay_social_interactions(results, user=request.user)
         return Response({
             "results": results,
@@ -186,7 +205,13 @@ class NexusNewsAskAIView(APIView):
         article = get_object_or_404(GlobalNewsArticle, id=article_id)
         question = request.data.get("question", "")
         lang = request.data.get("lang") or request.data.get("language") or "en"
-        result = ask_nova_ai_about_article(article, question, lang=lang)
+        history = request.data.get("history")
+        result = ask_nova_ai_about_article(
+            article,
+            question,
+            lang=lang,
+            history=history if isinstance(history, list) else None,
+        )
         return Response(result, status=status.HTTP_200_OK)
 
 
@@ -422,12 +447,16 @@ class NexusNewsSportsView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        lang = request.query_params.get("lang", "")
+        if not lang and request.user.is_authenticated:
+            lang = getattr(request.user, "preferred_language", "en")
         data = get_sports_intelligence(
             sport=request.query_params.get("sport", ""),
             competition=request.query_params.get("competition", ""),
             status=request.query_params.get("status", ""),
             q=request.query_params.get("q", ""),
             womens_only=request.query_params.get("womens") == "true",
+            lang=lang or "en",
             user=request.user,
         )
         return Response(data, status=status.HTTP_200_OK)
@@ -438,9 +467,13 @@ class NexusNewsWeatherView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        lang = request.query_params.get("lang", "")
+        if not lang and request.user.is_authenticated:
+            lang = getattr(request.user, "preferred_language", "en")
         data = get_weather_intelligence(
             region=request.query_params.get("region", ""),
             severe_only=request.query_params.get("severe") == "true",
+            lang=lang or "en",
             user=request.user,
         )
         return Response(data, status=status.HTTP_200_OK)

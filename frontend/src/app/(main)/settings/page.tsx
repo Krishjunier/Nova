@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/store/auth';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
@@ -11,10 +11,14 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { UserAvatar } from '@/components/user/UserAvatar';
 import { api } from '@/lib/api';
-import { Shield, Bell, Moon, KeyRound, LogOut, CheckCircle2, UserCheck, UserX, Users } from 'lucide-react';
+import { SUPPORTED_LANGUAGES, useI18n } from '@/lib/i18n';
+import { Shield, Bell, Moon, KeyRound, LogOut, CheckCircle2, UserCheck, UserX, Users, Globe } from 'lucide-react';
 
 export default function SettingsPage() {
+  const queryClient = useQueryClient();
   const { user, logout, setUser } = useAuthStore();
+  const { lang, t, setAppLanguage } = useI18n();
+  const [isSavingLang, setIsSavingLang] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPasswordConfirm, setNewPasswordConfirm] = useState('');
@@ -162,22 +166,67 @@ export default function SettingsPage() {
     }
   };
 
+  const handleLanguageChange = async (nextLang: string) => {
+    setIsSavingLang(true);
+    try {
+      await setAppLanguage(nextLang);
+      queryClient.invalidateQueries({ queryKey: ['nexus-news'] });
+      queryClient.invalidateQueries({ queryKey: ['nexus-news-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['nexus-news-sports'] });
+      queryClient.invalidateQueries({ queryKey: ['nexus-news-weather'] });
+      queryClient.invalidateQueries({ queryKey: ['nexus-news-briefing'] });
+      queryClient.invalidateQueries({ queryKey: ['nexus-news-article'] });
+      toast.success(t('settings.language_saved'));
+    } catch {
+      toast.error(t('settings.language_error'));
+    } finally {
+      setIsSavingLang(false);
+    }
+  };
+
   return (
     <div className="p-4 max-w-xl mx-auto space-y-8">
       <header className="pb-3 border-b border-border">
-        <h1 className="text-xl font-bold">Settings</h1>
-        <p className="text-xs text-muted-foreground mt-0.5">Manage your preferences, security, and account</p>
+        <h1 className="text-xl font-bold">{t('settings.title')}</h1>
+        <p className="text-xs text-muted-foreground mt-0.5">{t('settings.subtitle')}</p>
       </header>
+
+      {/* Language & Region */}
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 font-semibold text-sm">
+          <Globe className="w-4 h-4 text-primary" />
+          <span>{t('settings.language_title')}</span>
+        </div>
+        <div className="p-4 rounded-2xl bg-card border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="font-medium text-sm">{t('auth.preferred_language')}</p>
+            <p className="text-xs text-muted-foreground">{t('settings.language_desc')}</p>
+          </div>
+          <select
+            aria-label={t('auth.preferred_language')}
+            value={lang}
+            disabled={isSavingLang}
+            onChange={(e) => void handleLanguageChange(e.target.value)}
+            className="h-9 px-3 rounded-xl border border-input bg-background text-sm text-foreground shrink-0"
+          >
+            {SUPPORTED_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.nativeName} ({l.name})
+              </option>
+            ))}
+          </select>
+        </div>
+      </section>
 
       {/* Appearance */}
       <section className="space-y-3">
         <div className="flex items-center gap-2 font-semibold text-sm">
           <Moon className="w-4 h-4 text-primary" />
-          <span>Appearance</span>
+          <span>{t('settings.appearance')}</span>
         </div>
         <div className="p-4 rounded-2xl bg-card border border-border flex items-center justify-between">
           <div>
-            <p className="font-medium text-sm">Interface Theme</p>
+            <p className="font-medium text-sm">{t('settings.dark_mode')}</p>
             <p className="text-xs text-muted-foreground">Toggle between light and dark mode</p>
           </div>
           <ThemeToggle />
@@ -188,16 +237,16 @@ export default function SettingsPage() {
       <section className="space-y-3">
         <div className="flex items-center gap-2 font-semibold text-sm">
           <Shield className="w-4 h-4 text-primary" />
-          <span>Privacy & Security</span>
+          <span>{t('settings.privacy')}</span>
         </div>
 
         <div className="space-y-2">
           {/* Private Account Switch */}
           <div className="p-4 rounded-2xl bg-card border border-border flex items-center justify-between">
             <div>
-              <p className="font-medium text-sm">Private Account</p>
+              <p className="font-medium text-sm">{t('settings.private_account')}</p>
               <p className="text-xs text-muted-foreground">
-                When enabled, people must request to follow you and only approved followers can see your posts.
+                {t('settings.private_account_desc')}
               </p>
             </div>
             <Switch

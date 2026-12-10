@@ -14,6 +14,7 @@ from django.core.cache import cache
 from .news_service import (
     backfill_missing_images,
     backfill_missing_summaries,
+    backfill_translations_for_languages,
     generate_and_store_scheduled_briefing,
     get_global_news_overview,
     ingest_global_news,
@@ -228,3 +229,15 @@ def task_ingest_weather_intelligence():
 )
 def task_ingest_video_intelligence():
     return _run_with_lock("ingest_video_intelligence", 600, ingest_video_intelligence)
+
+
+@shared_task(
+    name="apps.feed.tasks.backfill_translations",
+    acks_late=True,
+)
+def task_backfill_translations(batch_size: int = 24):
+    return _run_with_lock(
+        "backfill_translations",
+        900,
+        lambda: backfill_translations_for_languages(batch_size=batch_size),
+    )

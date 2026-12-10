@@ -10,16 +10,19 @@ import { Label } from '@/components/ui/label';
 import { registerUser } from '@/lib/auth';
 import { useAuthStore } from '@/store/auth';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
+import { SUPPORTED_LANGUAGES, useI18n } from '@/lib/i18n';
 
 export default function RegisterPage() {
   const router = useRouter();
   const { setUser } = useAuthStore();
+  const { t, dir, setAppLanguage } = useI18n();
   const [form, setForm] = useState({
     username: '',
     email: '',
     display_name: '',
     password: '',
     password_confirm: '',
+    preferred_language: 'en',
   });
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -63,10 +66,10 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div dir={dir} className="space-y-6">
       <div className="text-center space-y-1.5">
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">Create account</h1>
-        <p className="text-xs text-muted-foreground">Join the next generation of social networking</p>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('auth.create_account')}</h1>
+        <p className="text-xs text-muted-foreground">{t('auth.register_subtitle')}</p>
       </div>
 
       {error && (
@@ -78,14 +81,14 @@ export default function RegisterPage() {
       {/* Firebase Google Sign-Up */}
       <div className="space-y-4">
         <GoogleAuthButton
-          label="Sign up with Google"
+          label={t('auth.sign_up_google')}
           onError={(msg) => setError(msg)}
         />
 
         <div className="relative flex items-center justify-center">
           <div className="border-t border-border/80 w-full" />
           <span className="bg-background px-3 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold shrink-0">
-            or register with email
+            {t('auth.or_register_email')}
           </span>
           <div className="border-t border-border/80 w-full" />
         </div>
@@ -93,7 +96,30 @@ export default function RegisterPage() {
 
       <form onSubmit={handleSubmit} className="space-y-3.5">
         <div className="space-y-1.5">
-          <Label htmlFor="username">Username</Label>
+          <Label htmlFor="preferred_language">{t('auth.preferred_language')}</Label>
+          <select
+            id="preferred_language"
+            name="preferred_language"
+            value={form.preferred_language}
+            onChange={(e) => {
+              const val = e.target.value;
+              setForm((prev) => ({ ...prev, preferred_language: val }));
+              void setAppLanguage(val);
+            }}
+            disabled={isLoading}
+            className="w-full h-10 px-3 rounded-xl border border-input bg-background text-sm text-foreground"
+          >
+            {SUPPORTED_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.nativeName} ({l.name})
+              </option>
+            ))}
+          </select>
+          <p className="text-[11px] text-muted-foreground">{t('auth.language_help')}</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="username">{t('auth.username')}</Label>
           <Input
             id="username"
             name="username"
@@ -172,18 +198,18 @@ export default function RegisterPage() {
           {isLoading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin mr-2" />
-              Creating account...
+              {t('auth.creating_account')}
             </>
           ) : (
-            'Create Account'
+            t('auth.create_account')
           )}
         </Button>
       </form>
 
       <div className="text-center text-xs text-muted-foreground">
-        Already have an account?{' '}
+        {t('auth.already_account')}{' '}
         <Link href="/login" className="text-primary font-semibold hover:underline">
-          Sign in
+          {t('auth.sign_in_btn')}
         </Link>
       </div>
     </div>

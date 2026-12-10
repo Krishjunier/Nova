@@ -13,24 +13,26 @@ import { useAuthStore } from '@/store/auth';
 import { useNotifications } from '@/hooks/useNotifications';
 import { UserAvatar } from '@/components/user/UserAvatar';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 
 export const Sidebar: React.FC<{ onOpenCompose?: () => void }> = ({ onOpenCompose }) => {
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
   const { unreadCount } = useNotifications();
+  const { t, dir } = useI18n();
 
   const navItems = [
-    { label: 'Home', href: '/home', icon: Home },
-    { label: 'Discover', href: '/discover', icon: Compass },
-    { label: 'AI Pulse', href: '/pulse', icon: Globe },
-    { label: 'Search', href: '/search', icon: Search },
-    { label: 'Notifications', href: '/notifications', icon: Bell },
-    { label: 'Messages', href: '/messages', icon: Mail },
-    { label: 'Bookmarks', href: '/bookmarks', icon: Bookmark },
-    { label: 'Communities', href: '/communities', icon: Users2 },
-    { label: 'Lists', href: '/lists', icon: ListFilter },
-    { label: 'Profile', href: user?.username ? `/profile/${user.username}` : '/profile', icon: User },
-    { label: 'Settings', href: '/settings', icon: Settings },
+    { key: 'home', label: t('nav.home'), href: '/home', icon: Home },
+    { key: 'discover', label: t('nav.discover'), href: '/discover', icon: Compass },
+    { key: 'pulse', label: t('nav.pulse'), href: '/pulse', icon: Globe },
+    { key: 'search', label: t('nav.search'), href: '/search', icon: Search },
+    { key: 'notifications', label: t('nav.notifications'), href: '/notifications', icon: Bell },
+    { key: 'messages', label: t('nav.messages'), href: '/messages', icon: Mail },
+    { key: 'bookmarks', label: t('nav.bookmarks'), href: '/bookmarks', icon: Bookmark },
+    { key: 'communities', label: t('nav.communities'), href: '/communities', icon: Users2 },
+    { key: 'lists', label: t('nav.lists'), href: '/lists', icon: ListFilter },
+    { key: 'profile', label: t('nav.profile'), href: user?.username ? `/profile/${user.username}` : '/profile', icon: User },
+    { key: 'settings', label: t('nav.settings'), href: '/settings', icon: Settings },
   ];
 
   return (
@@ -45,13 +47,13 @@ export const Sidebar: React.FC<{ onOpenCompose?: () => void }> = ({ onOpenCompos
         </div>
 
         {/* Navigation Links */}
-        <nav className="space-y-1">
+        <nav dir={dir} className="space-y-1">
           {navItems.map((item) => {
             const isActive = pathname === item.href || (item.href !== '/home' && pathname.startsWith(item.href));
             const Icon = item.icon;
             return (
               <Link
-                key={item.label}
+                key={item.key}
                 href={item.href}
                 className={`flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   isActive
@@ -61,7 +63,7 @@ export const Sidebar: React.FC<{ onOpenCompose?: () => void }> = ({ onOpenCompos
               >
                 <Icon className={`w-5 h-5 ${isActive ? 'text-primary' : ''}`} />
                 <span>{item.label}</span>
-                {item.label === 'Notifications' && unreadCount > 0 && (
+                {item.key === 'notifications' && unreadCount > 0 && (
                   <span className="ml-auto px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-primary text-white">
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
@@ -78,7 +80,7 @@ export const Sidebar: React.FC<{ onOpenCompose?: () => void }> = ({ onOpenCompos
             className="w-full rounded-xl py-6 font-semibold shadow-md shadow-primary/20 gap-2 text-base"
           >
             <PenSquare className="w-5 h-5" />
-            <span>Post</span>
+            <span>{t('nav.post')}</span>
           </Button>
         </div>
       </div>
@@ -101,7 +103,7 @@ export const Sidebar: React.FC<{ onOpenCompose?: () => void }> = ({ onOpenCompos
             size="icon"
             onClick={() => logout()}
             className="text-muted-foreground hover:text-destructive h-8 w-8 rounded-lg"
-            title="Log out"
+            title={t('nav.logout')}
           >
             <LogOut className="w-4 h-4" />
           </Button>
@@ -115,7 +117,7 @@ export const Sidebar: React.FC<{ onOpenCompose?: () => void }> = ({ onOpenCompos
           >
             <Link href="/login">
               <LogOut className="w-4 h-4 text-primary rotate-180" />
-              <span>Sign In / Log In</span>
+              <span>{t('nav.sign_in')}</span>
             </Link>
           </Button>
         </div>

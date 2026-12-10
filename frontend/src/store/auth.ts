@@ -80,6 +80,7 @@ export const useAuthStore = create<AuthState>()(
         try {
           localStorage.removeItem('nexus_user');
           localStorage.removeItem('nexus-auth');
+          localStorage.removeItem('nova_lang_cache');
           document.cookie = 'sessionid=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
           document.cookie = 'csrftoken=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
         } catch {}
