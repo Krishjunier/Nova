@@ -1169,14 +1169,51 @@ def query_global_news(
                 | Q(published_at=c_dt, id__lt=c_id)
             )
 
-        items = list(qs.order_by("-published_at", "-id")[: limit + 1])
-        has_next = len(items) > limit
-        page_items = items[:limit]
-        next_cursor = (
-            encode_cursor(page_items[-1].published_at, str(page_items[-1].id))
-            if has_next and page_items
-            else None
+        is_unfiltered_global_first_page = (
+            not decoded
+            and tab == "global"
+            and (not category or category == "all")
+            and not country
+            and not hashtag
+            and not label
+            and not q
         )
+        if is_unfiltered_global_first_page:
+            pool = list(qs.order_by("-published_at", "-id")[: max(limit * 4, 80)])
+            has_next = len(pool) > limit
+            # Interleave across categories & publishers so bursts from one feed (e.g. ESPN Sports)
+            # do not stack consecutively at the top of Global Overview.
+            buckets: dict[str, list] = {}
+            for art in pool:
+                cat_key = (art.category or "world").lower()
+                buckets.setdefault(cat_key, []).append(art)
+            page_items = []
+            seen_ids = set()
+            while len(page_items) < limit and any(buckets.values()):
+                for cat_key in list(buckets.keys()):
+                    if not buckets[cat_key]:
+                        continue
+                    art = buckets[cat_key].pop(0)
+                    if art.id not in seen_ids:
+                        page_items.append(art)
+                        seen_ids.add(art.id)
+                    if len(page_items) >= limit:
+                        break
+            oldest = min(page_items, key=lambda a: (a.published_at, str(a.id))) if page_items else None
+            next_cursor = (
+                encode_cursor(oldest.published_at, str(oldest.id))
+                if has_next and oldest
+                else None
+            )
+        else:
+            items = list(qs.order_by("-published_at", "-id")[: limit + 1])
+            has_next = len(items) > limit
+            page_items = items[:limit]
+            next_cursor = (
+                encode_cursor(page_items[-1].published_at, str(page_items[-1].id))
+                if has_next and page_items
+                else None
+            )
         cached = {
             "results": [serialize_article(a, bookmarked=False) for a in page_items],
             "pagination": {
