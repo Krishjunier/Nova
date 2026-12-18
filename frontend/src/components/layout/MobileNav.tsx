@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Compass, Search, Bell, Mail, User } from 'lucide-react';
+import { Home, Compass, Globe, Search, Bell, Mail, User } from 'lucide-react';
 import { useAuthStore } from '@/store/auth';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useI18n } from '@/lib/i18n';
@@ -16,6 +16,7 @@ export const MobileNav: React.FC = () => {
 
   const navItems = [
     { key: 'home', href: '/home', icon: Home, label: t('nav.home') },
+    { key: 'pulse', href: '/pulse', icon: Globe, label: t('nav.pulse') },
     { key: 'discover', href: '/discover', icon: Compass, label: t('nav.discover') },
     { key: 'search', href: '/search', icon: Search, label: t('nav.search') },
     { key: 'alerts', href: '/notifications', icon: Bell, label: t('nav.alerts') },
@@ -24,7 +25,7 @@ export const MobileNav: React.FC = () => {
   ];
 
   return (
-    <div dir={dir} className="fixed bottom-0 left-0 right-0 z-40 bg-background/95 backdrop-blur border-t border-border flex items-center justify-around py-2 px-3 md:hidden">
+    <div dir={dir} className="fixed bottom-0 left-0 right-0 z-40 bg-background/95 backdrop-blur border-t border-border flex items-center justify-around py-2 px-1.5 md:hidden">
       {navItems.map((item) => {
         const isActive = pathname === item.href;
         const Icon = item.icon;
@@ -32,7 +33,7 @@ export const MobileNav: React.FC = () => {
           <Link
             key={item.key}
             href={item.href}
-            className={`p-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors relative ${
+            className={`p-1.5 rounded-xl flex flex-col items-center gap-0.5 transition-colors relative min-w-0 ${
               isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
             }`}
             aria-label={item.label}

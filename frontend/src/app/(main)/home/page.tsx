@@ -41,10 +41,13 @@ export default function HomePage() {
       <header className="sticky top-0 z-30 bg-background/80 backdrop-blur border-b border-border">
         <div className="px-4 py-3 flex items-center justify-between border-b border-border/40">
           <h1 className="text-lg font-bold tracking-tight text-foreground">{t('home.title')}</h1>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+          <Link
+            href="/pulse"
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary font-medium transition-colors"
+          >
             <Sparkles className="w-3.5 h-3.5 text-primary" />
             <span>{t('right.ai_pulse_title')}</span>
-          </div>
+          </Link>
         </div>
 
         {/* Tab Bar: For You vs Following */}
