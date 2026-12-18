@@ -83,6 +83,39 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
     const wsUrl = configuredWsUrl;
     if (!wsUrl) return;
 
+    const startSseFallback = () => {
+      if (isCleanedUp || sse) return;
+      try {
+        // Use same-origin /api/notifications/stream/ so first-party session cookies are sent
+        sse = new EventSource('/api/notifications/stream/', { withCredentials: true });
+        sse.onmessage = (e) => {
+          try {
+            const payload = JSON.parse(e.data);
+            if (typeof payload.unread_count === 'number') {
+              setUnreadCount(payload.unread_count);
+            }
+          } catch {}
+        };
+      } catch {}
+    };
+
+    let isSameOriginWs = false;
+    try {
+      if (typeof window !== 'undefined') {
+        isSameOriginWs = new URL(wsUrl).hostname === window.location.hostname;
+      }
+    } catch {}
+
+    // Cross-origin WS (e.g. Vercel -> Render) cannot send Vercel's first-party sessionid cookie;
+    // go straight to same-origin SSE without triggering a doomed WS handshake error.
+    if (!isSameOriginWs) {
+      startSseFallback();
+      return () => {
+        isCleanedUp = true;
+        if (sse) sse.close();
+      };
+    }
+
     try {
       ws = new WebSocket(`${wsUrl}/ws/notifications/`);
       wsRef.current = ws;
