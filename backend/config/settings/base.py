@@ -9,7 +9,11 @@ load_dotenv(BASE_DIR / '.env')
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-nexus-dev-secret-key-replace-in-prod')
 DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
-ALLOWED_HOSTS = os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0,backend').split(',')
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0,backend,.onrender.com').split(',')
+    if h.strip()
+]
 
 AUTH_USER_MODEL = 'accounts.User'
 
@@ -79,22 +83,34 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 ASGI_APPLICATION = 'config.asgi.application'
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.getenv('POSTGRES_DB', 'nexus'),
-        'USER': os.getenv('POSTGRES_USER', 'nexus'),
-        'PASSWORD': os.getenv('POSTGRES_PASSWORD', 'nexus_secret'),
-        'HOST': os.getenv('POSTGRES_HOST', 'localhost'),
-        'PORT': os.getenv('POSTGRES_PORT', '5432'),
-    }
-}
+DATABASE_URL = os.getenv('DATABASE_URL')
 
-# In dev / test fallback to sqlite if postgres is not immediately available during quick local runs
 if os.getenv('USE_SQLITE', 'False').lower() in ('true', '1'):
-    DATABASES['default'] = {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
+elif DATABASE_URL:
+    import dj_database_url
+    DATABASES = {
+        'default': dj_database_url.parse(
+            DATABASE_URL,
+            conn_max_age=600,
+            ssl_require=True,
+        )
+    }
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('POSTGRES_DB', 'nexus'),
+            'USER': os.getenv('POSTGRES_USER', 'nexus'),
+            'PASSWORD': os.getenv('POSTGRES_PASSWORD', 'nexus_secret'),
+            'HOST': os.getenv('POSTGRES_HOST', 'localhost'),
+            'PORT': os.getenv('POSTGRES_PORT', '5432'),
+        }
     }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -268,7 +284,7 @@ CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         'CORS_ALLOWED_ORIGINS',
-        'http://localhost:3000,http://127.0.0.1:3000'
+        'https://nova-omega-sepia.vercel.app,http://localhost:3000,http://127.0.0.1:3000'
     ).split(',') if origin.strip()
 ]
 CORS_ALLOW_ALL_ORIGINS = DEBUG
@@ -276,8 +292,11 @@ CORS_ALLOW_ALL_ORIGINS = DEBUG
 CSRF_TRUSTED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
-        'CORS_ALLOWED_ORIGINS',
-        'http://localhost:3000,http://127.0.0.1:3000'
+        'CSRF_TRUSTED_ORIGINS',
+        os.getenv(
+            'CORS_ALLOWED_ORIGINS',
+            'https://nova-omega-sepia.vercel.app,http://localhost:3000,http://127.0.0.1:3000'
+        )
     ).split(',') if origin.strip()
 ]
 
