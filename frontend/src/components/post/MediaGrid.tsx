@@ -12,12 +12,15 @@ interface MediaItem {
 
 export const MediaGrid: React.FC<{ media?: MediaItem[] }> = ({ media }) => {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
 
   if (!media || media.length === 0) return null;
 
   const audioItems = media.filter((m) => m.media_type === 'audio');
   const videoItems = media.filter((m) => m.media_type === 'video');
-  const imageItems = media.filter((m) => m.media_type !== 'audio' && m.media_type !== 'video');
+  const imageItems = media.filter(
+    (m) => m.media_type !== 'audio' && m.media_type !== 'video' && !failedIds[m.id]
+  );
 
   const count = imageItems.length;
   const gridClasses = {
@@ -63,6 +66,7 @@ export const MediaGrid: React.FC<{ media?: MediaItem[] }> = ({ media }) => {
                   alt="Post attachment"
                   className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                   loading="lazy"
+                  onError={() => setFailedIds((prev) => ({ ...prev, [item.id]: true }))}
                 />
                 <div className="absolute inset-0 bg-black/0 group-hover:bg-black/15 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
                   <Maximize2 className="w-5 h-5 text-white drop-shadow-md" />
