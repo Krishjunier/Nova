@@ -1,0 +1,29 @@
+name: NOVA AI Pulse 24/7 Refresh
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  pulse-ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake Render backend
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 https://nova-backend-8n2m.onrender.com/api/health/ || echo "000")
+            echo "Health check attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            sleep 20
+          done
+
+      - name: Trigger AI Pulse news ingestion
+        run: |
+          resp=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" --max-time 120 -X POST https://nova-backend-8n2m.onrender.com/api/nexus/news/ingest/)
+          echo "$resp"
+          status=$(echo "$resp" | awk -F: '/HTTP_STATUS:/{print $2}')
+          test "$status" = "200"
