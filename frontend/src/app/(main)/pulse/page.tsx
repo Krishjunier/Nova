@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -400,7 +400,7 @@ function SearchableSelect({
   );
 }
 
-export default function NexusPulsePage() {
+function NexusPulseContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
@@ -1835,5 +1835,13 @@ export default function NexusPulsePage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function NexusPulsePage() {
+  return (
+    <Suspense fallback={<div className="p-8 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>}>
+      <NexusPulseContent />
+    </Suspense>
   );
 }
