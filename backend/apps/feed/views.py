@@ -172,15 +172,22 @@ class PersonalizedForYouFeedView(APIView):
 
 class RecommendedCreatorsView(APIView):
     """
-    AI-Powered Creator Recommendations.
+    Instagram-style 'Suggested for you' Creator Recommendations.
     Suggests creators tailored to the user's detected interests and 2nd-degree mutuals.
     """
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        limit = int(request.query_params.get('limit', 6))
+        from django.core.cache import cache
+        limit = min(int(request.query_params.get('limit', 6)), 20)
         user = request.user if request.user.is_authenticated else None
+        uid = str(user.id) if user else 'guest'
+        cache_key = f'rec:creators:{uid}:l{limit}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
         creators = get_recommended_creators(user, limit=limit)
+        cache.set(cache_key, creators, timeout=120)
         return Response(creators)
 
 

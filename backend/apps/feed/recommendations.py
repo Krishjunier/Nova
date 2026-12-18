@@ -435,11 +435,29 @@ def get_recommended_creators(user, limit: int = 6) -> list:
         user_ids = [item['following_id'] for item in second_degree]
         users_dict = {u.id: u for u in base_eligible.filter(id__in=user_ids)}
 
+        # Map each recommended user to a sample mutual follower username (Instagram-style social proof)
+        mutual_rows = (
+            Follow.objects.filter(follower_id__in=following_ids, following_id__in=user_ids)
+            .select_related('follower')
+            .values_list('following_id', 'follower__username')
+        )
+        sample_mutual: dict = {}
+        for target_id, follower_uname in mutual_rows:
+            sample_mutual.setdefault(target_id, follower_uname)
+
         for item in second_degree:
             u_obj = users_dict.get(item['following_id'])
             if u_obj:
                 count = item['mutual_count']
-                reason = f"Followed by {count} people you follow" if count > 1 else "Followed by someone you follow"
+                first_mutual = sample_mutual.get(u_obj.id)
+                if first_mutual and count > 1:
+                    reason = f"Followed by @{first_mutual} + {count - 1} more"
+                elif first_mutual:
+                    reason = f"Followed by @{first_mutual}"
+                elif count > 1:
+                    reason = f"Followed by {count} people you follow"
+                else:
+                    reason = "Followed by someone you follow"
                 network_creators.append((u_obj, reason))
 
     seen_ids = set()

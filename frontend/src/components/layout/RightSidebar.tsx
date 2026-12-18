@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNowStrict } from 'date-fns';
-import { TrendingUp, Sparkles, Bot, Zap, Loader2, Globe } from 'lucide-react';
+import { TrendingUp, Sparkles, Bot, Zap, Loader2, Globe, BadgeCheck } from 'lucide-react';
 import { api } from '@/lib/api';
 import { FollowButton } from '@/components/user/FollowButton';
 import { UserAvatar } from '@/components/user/UserAvatar';
@@ -46,8 +46,8 @@ export const RightSidebar: React.FC = () => {
   const { data: suggested } = useQuery({
     queryKey: ['suggested-users'],
     queryFn: async () => {
-      const res = await api.get('/api/feed/suggested/');
-      return res.data;
+      const res = await api.get('/api/feed/creators/recommended/?limit=5');
+      return Array.isArray(res.data) ? res.data : [];
     },
     enabled: !isPulseRoute,
     staleTime: 5 * 60 * 1000,
@@ -219,34 +219,42 @@ export const RightSidebar: React.FC = () => {
         </div>
       </div>
 
-      {/* Suggested Users */}
+      {/* Suggested Users (Instagram-style "Suggested for you") */}
       <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-sm space-y-3">
-        <div className="flex items-center gap-2 font-semibold text-foreground text-sm">
-          <Sparkles className="w-4 h-4 text-primary" />
-          <span>{t('right.who_to_follow')}</span>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 font-semibold text-foreground text-sm">
+            <Sparkles className="w-4 h-4 text-primary" />
+            <span>{t('right.who_to_follow')}</span>
+          </div>
+          <Link href="/discover" className="text-[11px] font-semibold text-primary hover:underline">
+            See all
+          </Link>
         </div>
         <div className="space-y-3">
           {suggested && suggested.length > 0 ? (
-            suggested.slice(0, 4).map((user: any) => (
+            suggested.slice(0, 5).map((user: any) => (
               <div key={user.id} className="flex items-center justify-between gap-2">
                 <Link
                   href={`/profile/${user.username}`}
                   className="flex items-center gap-2.5 min-w-0 hover:opacity-85"
                 >
                   <UserAvatar user={user} size="sm" />
-                  <div className="truncate">
-                    <p className="text-xs font-semibold truncate leading-tight">
-                      {user.display_name || user.username}
-                    </p>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <p className="text-xs font-semibold truncate leading-tight">
+                        {user.display_name || user.username}
+                      </p>
+                      {user.is_verified && <BadgeCheck className="w-3 h-3 text-primary shrink-0" />}
+                    </div>
                     <p className="text-[11px] text-muted-foreground truncate">
-                      @{user.username}
+                      {user.reason || `@${user.username}`}
                     </p>
                   </div>
                 </Link>
                 <FollowButton
                   username={user.username}
                   initialIsFollowing={user.is_following || false}
-                  className="h-7 text-xs px-2.5 rounded-full"
+                  className="h-7 text-xs px-2.5 rounded-full shrink-0"
                 />
               </div>
             ))
