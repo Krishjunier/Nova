@@ -25,9 +25,9 @@ export const firebaseConfig = {
 // Initialize Firebase once
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Initialize Firebase App Check (client-side only, when reCAPTCHA Enterprise key is configured)
+// Initialize Firebase App Check (client-side only, when explicitly enabled and site key is configured)
 let appCheck: AppCheck | null = null;
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_ENABLE_APP_CHECK === 'true') {
   if (process.env.NODE_ENV === 'development') {
     (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean }).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
   }
