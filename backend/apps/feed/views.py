@@ -22,17 +22,29 @@ from .intelligence import (
 )
 
 class HomeFeedView(generics.ListAPIView):
+    """
+    Following feed: strictly reverse-chronological posts from accounts the
+    authenticated user follows (plus their own posts), with no unrelated recommendations.
+    """
     serializer_class = PostSerializer
     permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
         if self.request.user.is_authenticated:
-            qs = get_home_feed_queryset(self.request.user)
-            # If user has no posts in their following feed yet, fallback to discovery feed
-            if not qs.exists():
-                return get_discovery_feed_queryset(self.request.user)
-            return qs
-        return get_discovery_feed_queryset(None)
+            return get_home_feed_queryset(self.request.user)
+        return Post.objects.none()
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            ctx = build_post_serializer_context(page, request)
+            serializer = self.get_serializer(page, many=True, context=ctx)
+            return self.get_paginated_response(serializer.data)
+        items = list(queryset)
+        ctx = build_post_serializer_context(items, request)
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        return Response(serializer.data)
 
 
 class DiscoveryFeedView(generics.ListAPIView):

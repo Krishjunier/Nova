@@ -7,7 +7,7 @@ import { formatDistanceToNowStrict } from 'date-fns';
 import { toast } from 'sonner';
 import {
   Heart, MessageCircle, Repeat2, Bookmark, Share2, MoreHorizontal,
-  Sparkles, EyeOff, ThumbsDown, Flag
+  Sparkles, EyeOff, ThumbsDown, Flag, BadgeCheck, Eye
 } from 'lucide-react';
 import { UserAvatar } from '@/components/user/UserAvatar';
 import { MediaGrid } from './MediaGrid';
@@ -166,10 +166,25 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     return words.map((word, i) => {
       if (word.startsWith('#') && word.length > 1) {
         const tag = word.slice(1).replace(/[^\w]/g, '');
+        if (!tag) return word;
         return (
           <Link
             key={i}
             href={`/hashtag/${tag}`}
+            onClick={(e) => e.stopPropagation()}
+            className="text-primary hover:underline font-medium"
+          >
+            {word}
+          </Link>
+        );
+      }
+      if (word.startsWith('@') && word.length > 1) {
+        const mention = word.slice(1).replace(/[^\w.-]/g, '');
+        if (!mention) return word;
+        return (
+          <Link
+            key={i}
+            href={`/profile/${mention}`}
             onClick={(e) => e.stopPropagation()}
             className="text-primary hover:underline font-medium"
           >
@@ -218,6 +233,9 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
               >
                 {post.author?.display_name || post.author?.username}
               </Link>
+              {post.author?.is_verified && (
+                <BadgeCheck className="w-3.5 h-3.5 text-primary shrink-0" aria-label="Verified" />
+              )}
               <span className="text-xs text-muted-foreground truncate">
                 @{post.author?.username}
               </span>
@@ -305,7 +323,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
           )}
 
           {/* Interaction Bar */}
-          <div className="flex items-center justify-between max-w-md mt-3 text-muted-foreground text-xs select-none">
+          <div className="flex items-center justify-between flex-wrap gap-y-1 max-w-lg mt-3 text-muted-foreground text-xs select-none">
             {/* Reply */}
             <Link
               href={`/post/${post.id}`}
@@ -355,6 +373,14 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
               </div>
               <span>{bookmarkCount}</span>
             </button>
+
+            {/* View Count */}
+            {typeof post.view_count === 'number' && (
+              <span className="flex items-center gap-1 text-muted-foreground/80 px-1" title="Views">
+                <Eye className="w-3.5 h-3.5" />
+                <span>{post.view_count}</span>
+              </span>
+            )}
 
             {/* Share */}
             <button

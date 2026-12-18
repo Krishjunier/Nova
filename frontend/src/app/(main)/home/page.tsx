@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import { useFeed, FeedType } from '@/hooks/useFeed';
 import { useImpressionTracker } from '@/hooks/useImpressionTracker';
 import { useAuthStore } from '@/store/auth';
@@ -12,11 +11,8 @@ import { PostSkeleton } from '@/components/post/PostSkeleton';
 import { InfiniteScroll } from '@/components/common/InfiniteScroll';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ErrorState } from '@/components/common/ErrorState';
-import { UserAvatar } from '@/components/user/UserAvatar';
-import { FollowButton } from '@/components/user/FollowButton';
 import { Button } from '@/components/ui/button';
-import { Sparkles, Users, LogIn, UserPlus, BadgeCheck } from 'lucide-react';
-import { api } from '@/lib/api';
+import { Sparkles, Users, LogIn, UserPlus } from 'lucide-react';
 import { useI18n } from '@/lib/i18n';
 
 export default function HomePage() {
@@ -38,20 +34,6 @@ export default function HomePage() {
       });
     }
   }, [posts, user, observePost]);
-
-  // Fetch Recommended Creators for personalized discovery
-  const { data: recommendedCreators = [] } = useQuery({
-    queryKey: ['recommended-creators'],
-    queryFn: async () => {
-      try {
-        const res = await api.get('/api/feed/creators/recommended/?limit=4');
-        return Array.isArray(res.data) ? res.data : [];
-      } catch {
-        return [];
-      }
-    },
-    enabled: !!user,
-  });
 
   return (
     <div>
@@ -120,43 +102,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Recommended Creators Discovery Spotlight (shown on For You feed when creators exist) */}
-      {activeTab === 'for-you' && recommendedCreators.length > 0 && (
-        <div className="p-4 border-b border-border bg-secondary/15">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
-              <h3 className="text-xs font-bold text-foreground uppercase tracking-wider">Creators you might like</h3>
-            </div>
-            <Link href="/discover" className="text-xs text-primary font-medium hover:underline">
-              Explore more
-            </Link>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {recommendedCreators.map((creator: any) => (
-              <div
-                key={creator.id}
-                className="flex items-center justify-between p-2.5 rounded-xl bg-background border border-border/80 shadow-xs"
-              >
-                <Link href={`/profile/${creator.username}`} className="flex items-center gap-2.5 min-w-0 flex-1 mr-2">
-                  <UserAvatar user={creator} size="sm" showVerified={creator.is_verified} />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1">
-                      <p className="text-xs font-bold text-foreground truncate hover:underline">
-                        {creator.display_name || creator.username}
-                      </p>
-                      {creator.is_verified && <BadgeCheck className="w-3 h-3 text-primary shrink-0" />}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground truncate">{creator.reason || `@${creator.username}`}</p>
-                  </div>
-                </Link>
-                <FollowButton username={creator.username} initialIsFollowing={false} size="sm" />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* Feed Content */}
       {isLoading ? (
         <div className="divide-y divide-border/60">
@@ -168,11 +113,13 @@ export default function HomePage() {
         <ErrorState onRetry={() => refetch()} />
       ) : posts.length === 0 ? (
         <EmptyState
-          title={activeTab === 'for-you' ? 'No recommendations yet' : 'Your following feed is empty'}
+          title={activeTab === 'for-you' ? 'No posts in your feed yet' : 'Your following feed is empty'}
           description={
             activeTab === 'for-you'
-              ? 'Like, save, and interact with posts to train your personalized feed.'
-              : 'Follow creators or topics to see their posts right here.'
+              ? 'Follow creators or interact with posts to personalize your For You timeline.'
+              : user
+              ? 'Follow creators to see their latest posts here in reverse chronological order.'
+              : 'Sign in and follow creators to see their posts in your Following timeline.'
           }
           actionLabel="Discover Creators"
           onAction={() => (window.location.href = '/discover')}

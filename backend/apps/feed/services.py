@@ -4,17 +4,20 @@ from apps.accounts.models import Follow, User
 
 def get_home_feed_queryset(user):
     """
-    Returns posts from users the current user follows, plus the user's own posts.
-    Excludes deleted posts and replies.
+    Returns posts exclusively from users the current user follows (plus the user's own posts),
+    ordered newest first, strictly respecting privacy and block relationships.
     """
+    from apps.posts.privacy import filter_visible_posts
     following_ids = list(Follow.objects.filter(follower=user).values_list('following_id', flat=True))
     following_ids.append(user.id)
 
-    return Post.objects.filter(
+    qs = Post.objects.filter(
         author_id__in=following_ids,
         is_deleted=False,
         post_type__in=['post', 'repost', 'quote']
-    ).select_related('author', 'original_post')\
+    )
+    qs = filter_visible_posts(qs, user)
+    return qs.select_related('author', 'original_post')\
      .prefetch_related('media', 'hashtags')\
      .order_by('-created_at')
 
