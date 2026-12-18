@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { RightSidebar } from '@/components/layout/RightSidebar';
 import { MobileNav } from '@/components/layout/MobileNav';
@@ -12,6 +13,7 @@ import { useI18n } from '@/lib/i18n';
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   const [composeOpen, setComposeOpen] = useState(false);
+  const queryClient = useQueryClient();
   const pathname = usePathname();
   const isMessagesRoute = pathname?.startsWith('/messages');
   const isBookmarksRoute = pathname?.startsWith('/bookmarks');
@@ -61,7 +63,8 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
           <PostComposer
             onPostCreated={() => {
               setComposeOpen(false);
-              window.location.reload();
+              queryClient.invalidateQueries({ queryKey: ['feed'] });
+              queryClient.invalidateQueries({ queryKey: ['trending-hashtags'] });
             }}
           />
         </DialogContent>

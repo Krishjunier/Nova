@@ -79,6 +79,11 @@ class PostListCreateView(generics.ListCreateAPIView):
         serializer.is_valid(raise_exception=True)
         post = serializer.save()
 
+        from django.core.cache import cache
+        cache.delete(f"rec:for_you:{request.user.id}:p1:l20")
+        cache.delete("rec:for_you:guest:p1:l20")
+        cache.delete("feed:trending_hashtags")
+
         if safety['action'] == 'flag_for_review':
             Report.objects.create(
                 reporter=request.user,

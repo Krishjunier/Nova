@@ -326,6 +326,11 @@ def get_personalized_feed_queryset(user, limit: int = 50):
             )
 
         final_score = base_score * time_factor * fatigue_decay * quality_mult
+        # Ensure newly created posts (especially the user's own) surface immediately at the top
+        if age_hours < 0.5 and post.author_id == user.id:
+            final_score += 100.0
+        elif age_hours < 0.25:
+            final_score += 25.0
 
         # G. Meaningful Explainability Reason
         if matched_tag and matched_tag.lower() in top_user_tags:

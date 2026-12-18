@@ -48,6 +48,15 @@ class TrendingHashtagsView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
     pagination_class = None
 
+    def list(self, request, *args, **kwargs):
+        from django.core.cache import cache
+        cached = cache.get('feed:trending_hashtags')
+        if cached is not None:
+            return Response(cached)
+        data = self.get_serializer(self.get_queryset(), many=True).data
+        cache.set('feed:trending_hashtags', data, timeout=120)
+        return Response(data)
+
     def get_queryset(self):
         return Hashtag.objects.filter(post_count__gt=0).order_by('-post_count')[:10]
 
@@ -56,6 +65,17 @@ class SuggestedUsersView(generics.ListAPIView):
     serializer_class = UserSummarySerializer
     permission_classes = [permissions.AllowAny]
     pagination_class = None
+
+    def list(self, request, *args, **kwargs):
+        from django.core.cache import cache
+        uid = str(request.user.id) if request.user.is_authenticated else 'guest'
+        cache_key = f'feed:suggested:{uid}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+        data = self.get_serializer(self.get_queryset(), many=True).data
+        cache.set(cache_key, data, timeout=120)
+        return Response(data)
 
     def get_queryset(self):
         qs = User.objects.filter(is_active=True)
@@ -84,15 +104,21 @@ class BotStatusView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
+        from django.core.cache import cache
+        cached = cache.get('feed:bot_status')
+        if cached is not None:
+            return Response(cached)
         bot = get_or_create_bot_user()
         total_bot_posts = bot.posts.filter(is_deleted=False).count()
-        return Response({
+        payload = {
             'bot_username': bot.username,
             'bot_display_name': bot.display_name,
             'is_verified': bot.is_verified,
             'total_posts': total_bot_posts,
             'provider': 'Google Gemini API (gemini-3.5-flash)'
-        })
+        }
+        cache.set('feed:bot_status', payload, timeout=120)
+        return Response(payload)
 
 
 class PersonalizedForYouFeedView(APIView):

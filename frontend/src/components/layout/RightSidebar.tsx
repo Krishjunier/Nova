@@ -28,6 +28,8 @@ export const RightSidebar: React.FC = () => {
       return res.data;
     },
     enabled: !isPulseRoute,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: trending } = useQuery({
@@ -37,6 +39,8 @@ export const RightSidebar: React.FC = () => {
       return res.data;
     },
     enabled: !isPulseRoute,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   const { data: suggested } = useQuery({
@@ -46,6 +50,8 @@ export const RightSidebar: React.FC = () => {
       return res.data;
     },
     enabled: !isPulseRoute,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   // Pulse News Intelligence sidebar queries (enabled only on /pulse)
