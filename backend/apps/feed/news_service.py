@@ -4468,12 +4468,14 @@ def get_video_intelligence(*, category: str = "", video_type: str = "", q: str =
                 "video_type": v.video_type,
                 "duration": v.duration,
                 "language": v.language,
+                "copyright_tag": f"© {v.channel_name} · Official Source",
                 "published_at": v.published_at.isoformat(),
             }
             for v in items
         ],
         "total_count": total,
         "has_more": (offset + len(items)) < total,
+        "categories": sorted(set(NewsVideo.objects.filter(is_valid=True).values_list("category", flat=True))),
         "video_types": sorted(set(NewsVideo.objects.filter(is_valid=True).values_list("video_type", flat=True))),
         "providers": {
             k: credential_manager.get_health_summary().get(k)

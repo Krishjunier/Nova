@@ -432,7 +432,13 @@ function NexusPulseContent() {
   const [footballCompFilter, setFootballCompFilter] = useState('eng.1');
   const [videoCatFilter, setVideoCatFilter] = useState('all');
   const [videoTypeFilter, setVideoTypeFilter] = useState('all');
-  const [activeVideoEmbed, setActiveVideoEmbed] = useState<{ title: string; embed_url: string; channel_name?: string } | null>(null);
+  const [activeVideoEmbed, setActiveVideoEmbed] = useState<{
+    title: string;
+    embed_url: string;
+    channel_name?: string;
+    video_url?: string;
+    copyright_tag?: string;
+  } | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [isIngesting, setIsIngesting] = useState(false);
@@ -1389,9 +1395,11 @@ function NexusPulseContent() {
                 className="bg-card border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground"
               >
                 <option value="all">{t('pulse.all_categories')}</option>
-                <option value="world">{tCategory('world')}</option>
-                <option value="sports">{tCategory('sports')}</option>
-                <option value="science">{tCategory('science')}</option>
+                {(videosData?.categories || ['world', 'sports', 'science', 'technology', 'business', 'environment', 'education', 'gaming', 'automotive']).map((cat: string) => (
+                  <option key={cat} value={cat}>
+                    {tCategory(cat)}
+                  </option>
+                ))}
               </select>
               <select
                 aria-label="Filter video type"
@@ -1411,18 +1419,35 @@ function NexusPulseContent() {
 
           {activeVideoEmbed && (
             <div className="rounded-xl overflow-hidden border border-primary/40 bg-black space-y-2">
-              <div className="flex items-center justify-between px-3 py-2 bg-card border-b border-border/60">
-                <p className="text-xs font-bold text-foreground truncate">
-                  {activeVideoEmbed.channel_name ? `${activeVideoEmbed.channel_name} · ` : ''}
-                  {activeVideoEmbed.title}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveVideoEmbed(null)}
-                  className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  Close
-                </button>
+              <div className="flex items-center justify-between px-3 py-2 bg-card border-b border-border/60 gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-foreground truncate">
+                    {activeVideoEmbed.channel_name ? `${activeVideoEmbed.channel_name} · ` : ''}
+                    {activeVideoEmbed.title}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    {activeVideoEmbed.copyright_tag || `© ${activeVideoEmbed.channel_name || 'Official Publisher'} · All rights reserved`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  {activeVideoEmbed.video_url && (
+                    <a
+                      href={activeVideoEmbed.video_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] text-primary hover:underline flex items-center gap-1"
+                    >
+                      Source <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveVideoEmbed(null)}
+                    className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
               <div className="w-full aspect-video">
                 <iframe
@@ -1474,6 +1499,9 @@ function NexusPulseContent() {
                       </span>
                     </div>
                     <p className="text-xs font-bold text-foreground line-clamp-2">{v.title}</p>
+                    <p className="text-[10px] text-muted-foreground truncate pt-0.5">
+                      {v.copyright_tag || `© ${v.channel_name || 'Official Source'} · Official Source`}
+                    </p>
                   </div>
                 </button>
               ))}

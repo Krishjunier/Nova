@@ -963,8 +963,17 @@ YOUTUBE_PUBLISHER_CHANNELS = [
     {"name": "Al Jazeera English", "channel_id": "UCNye-wNBqNL5ZzHSJj3l8Bg", "category": "world", "video_type": "News Report"},
     {"name": "DW News", "channel_id": "UCknLrEdhRCp1aegoMqRaCZg", "category": "world", "video_type": "News Report"},
     {"name": "NASA", "channel_id": "UCLA_DiR1FfKNvjuUpBHmylQ", "category": "science", "video_type": "Documentary"},
+    {"name": "Veritasium", "channel_id": "UCHnyfMqiRRG1u-2MsSQLbXA", "category": "science", "video_type": "Explainer"},
+    {"name": "National Geographic", "channel_id": "UCpVm7bg6pXKo1Pr6k5kxG9A", "category": "environment", "video_type": "Documentary"},
     {"name": "ESPN", "channel_id": "UCiWLfSweyRNmLpgEHekhoAg", "category": "sports", "video_type": "Match Highlights"},
     {"name": "Premier League", "channel_id": "UCG5qGWdu8nIRZqJ_GgDwQ-w", "category": "sports", "video_type": "Match Highlights"},
+    {"name": "The Verge", "channel_id": "UCddiUEpeqJcYeBxX1IVBKvQ", "category": "technology", "video_type": "Review"},
+    {"name": "Marques Brownlee", "channel_id": "UCBcRF18a7Qf58cCRy5xuWwQ", "category": "technology", "video_type": "Review"},
+    {"name": "Bloomberg Television", "channel_id": "UCIALMKvObZNtJ6AmdCLP7Lg", "category": "business", "video_type": "Market Briefing"},
+    {"name": "CNBC", "channel_id": "UCvJJ_dzjViJCoLf5uK9woHw", "category": "business", "video_type": "Market Briefing"},
+    {"name": "TED", "channel_id": "UCAuUUnT6oDeKwE6v1NGQxug", "category": "education", "video_type": "Talk"},
+    {"name": "IGN", "channel_id": "UCKy1dAqELo0zrOtPkf0eTMw", "category": "gaming", "video_type": "Trailer"},
+    {"name": "Top Gear", "channel_id": "UCjOl2AUblVmg2rA_cRgZkFg", "category": "automotive", "video_type": "Review"},
 ]
 
 
@@ -1002,6 +1011,14 @@ def fetch_youtube_publisher_videos(limit_per_channel: int = 4) -> list[dict]:
                     vtype = "Interview"
                 elif "highlight" in low_t or "goals" in low_t:
                     vtype = "Match Highlights"
+                elif "trailer" in low_t or "teaser" in low_t:
+                    vtype = "Trailer"
+                elif "review" in low_t or "hands-on" in low_t:
+                    vtype = "Review"
+                elif "documentary" in low_t or "inside " in low_t:
+                    vtype = "Documentary"
+                elif "podcast" in low_t or "talk" in low_t:
+                    vtype = "Talk"
                 videos.append({
                     "video_url": watch_url,
                     "embed_url": embed_url,
