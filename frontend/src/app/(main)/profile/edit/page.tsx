@@ -524,9 +524,14 @@ export default function EditProfilePage() {
 
           {/* Username */}
           <div className="space-y-1.5">
-            <Label htmlFor="username" className="text-xs font-semibold text-muted-foreground">
-              {t('auth.username')}
-            </Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="username" className="text-xs font-semibold text-muted-foreground">
+                {t('auth.username')}
+              </Label>
+              <span className="text-[11px] text-muted-foreground">
+                Changed {Number((user as any)?.name_change_count || 0)} {Number((user as any)?.name_change_count || 0) === 1 ? 'time' : 'times'}
+              </span>
+            </div>
             <div className="relative">
               <AtSign className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
               <Input
@@ -605,32 +610,99 @@ export default function EditProfilePage() {
             )}
           </div>
 
-          {/* Birth date */}
-          <div className="space-y-1.5">
+          {/* Birth date (Smooth Month / Day / Year Picker) */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label htmlFor="dateOfBirth" className="text-xs font-semibold text-muted-foreground">
                 Birth date
               </Label>
-              {dateOfBirth && (
-                <button
-                  type="button"
-                  onClick={() => setDateOfBirth('')}
-                  className="text-[11px] text-primary hover:underline cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                {dateOfBirth && (
+                  <span className="text-[11px] text-muted-foreground transition-opacity duration-200">
+                    {new Date(`${dateOfBirth}T00:00:00`).toLocaleDateString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </span>
+                )}
+                {dateOfBirth && (
+                  <button
+                    type="button"
+                    onClick={() => setDateOfBirth('')}
+                    className="text-[11px] text-primary hover:underline cursor-pointer transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="relative">
-              <Calendar className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <Input
-                id="dateOfBirth"
-                type="date"
-                value={dateOfBirth}
-                onChange={(e) => setDateOfBirth(e.target.value)}
-                className="rounded-xl h-11 pl-9"
-              />
-            </div>
+            {(() => {
+              const parts = dateOfBirth ? dateOfBirth.split('-') : [];
+              const y = parts[0] || '';
+              const m = parts[1] || '';
+              const d = parts[2] || '';
+              const updateDob = (ny: string, nm: string, nd: string) => {
+                if (!ny && !nm && !nd) {
+                  setDateOfBirth('');
+                  return;
+                }
+                const cy = ny || String(new Date().getFullYear() - 20);
+                const cm = nm || '01';
+                const cd = nd || '01';
+                setDateOfBirth(`${cy}-${cm}-${cd}`);
+              };
+              const months = [
+                'January', 'February', 'March', 'April', 'May', 'June',
+                'July', 'August', 'September', 'October', 'November', 'December',
+              ];
+              const currentYear = new Date().getFullYear();
+              const years = Array.from({ length: 100 }, (_, i) => String(currentYear - i));
+              const days = Array.from({ length: 31 }, (_, i) => String(i + 1).padStart(2, '0'));
+              return (
+                <div className="grid grid-cols-3 gap-2 transition-all duration-200">
+                  <select
+                    aria-label="Birth month"
+                    value={m}
+                    onChange={(e) => updateDob(y, e.target.value, d)}
+                    className="h-11 rounded-xl border border-input bg-background px-3 text-sm text-foreground transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  >
+                    <option value="">Month</option>
+                    {months.map((label, idx) => (
+                      <option key={label} value={String(idx + 1).padStart(2, '0')}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Birth day"
+                    value={d}
+                    onChange={(e) => updateDob(y, m, e.target.value)}
+                    className="h-11 rounded-xl border border-input bg-background px-3 text-sm text-foreground transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  >
+                    <option value="">Day</option>
+                    {days.map((dayVal) => (
+                      <option key={dayVal} value={dayVal}>
+                        {Number(dayVal)}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Birth year"
+                    value={y}
+                    onChange={(e) => updateDob(e.target.value, m, d)}
+                    className="h-11 rounded-xl border border-input bg-background px-3 text-sm text-foreground transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  >
+                    <option value="">Year</option>
+                    {years.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })()}
             {errors.date_of_birth && (
               <p className="text-xs text-destructive">{errors.date_of_birth}</p>
             )}

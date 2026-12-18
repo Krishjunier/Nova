@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import {
-  Calendar, MapPin, Link as LinkIcon, Edit3, ArrowLeft, Loader2, Mail, Lock, BadgeCheck
+  Calendar, Cake, History, MapPin, Link as LinkIcon, Edit3, ArrowLeft, Loader2, Mail, Lock, BadgeCheck
 } from 'lucide-react';
 import { format, formatDistanceToNowStrict } from 'date-fns';
 import { api } from '@/lib/api';
@@ -25,6 +25,7 @@ export default function ProfilePage() {
   const { user: currentUser } = useAuthStore();
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [isMessaging, setIsMessaging] = useState(false);
+  const [showNameHistory, setShowNameHistory] = useState(false);
 
   const { data: presence } = useQuery({
     queryKey: ['presence', username],
@@ -94,7 +95,20 @@ export default function ProfilePage() {
   }
 
   const isSelf = profile.is_self || currentUser?.username === profile.username;
+  const isOnline = isSelf || Boolean(presence?.is_online);
   const joinDate = profile.created_at ? format(new Date(profile.created_at), 'MMMM yyyy') : '';
+  const birthDateLabel = profile.date_of_birth
+    ? (() => {
+        try {
+          return format(new Date(`${profile.date_of_birth}T00:00:00`), 'MMMM d, yyyy');
+        } catch {
+          return profile.date_of_birth;
+        }
+      })()
+    : '';
+  const nameChangeCount = Number(profile.name_change_count || 0);
+  const formerNames: Array<{ display_name?: string; username?: string; changed_at?: string }> =
+    Array.isArray(profile.former_names) ? profile.former_names : [];
 
   const handleStartMessage = async () => {
     if (!profile?.username) return;
@@ -188,31 +202,31 @@ export default function ProfilePage() {
               <BadgeCheck className="w-4 h-4 text-primary shrink-0" />
             )}
           </div>
-          <div className="flex items-center gap-2 mt-0.5">
+          <div className="flex items-center gap-2 mt-0.5 flex-wrap">
             <span className="text-xs text-muted-foreground">@{profile.username}</span>
-            {presence && !presence.privacy_masked && (
+            {(isSelf || (presence && !presence.privacy_masked)) && (
               <>
                 <span className="text-muted-foreground text-xs">•</span>
                 <div className="flex items-center gap-1.5 text-xs">
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      presence.is_online
+                    className={`w-2 h-2 rounded-full transition-colors ${
+                      isOnline
                         ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50'
-                        : presence.last_seen
+                        : presence?.last_seen
                         ? 'bg-amber-500/80'
                         : 'bg-muted-foreground'
                     }`}
                   />
                   <span
                     className={
-                      presence.is_online
+                      isOnline
                         ? 'text-emerald-500 font-semibold'
                         : 'text-muted-foreground'
                     }
                   >
-                    {presence.is_online
+                    {isOnline
                       ? 'Active Now'
-                      : presence.last_seen
+                      : presence?.last_seen
                       ? `Last seen ${formatDistanceToNowStrict(new Date(presence.last_seen), { addSuffix: true })}`
                       : 'Offline'}
                   </span>
@@ -245,13 +259,58 @@ export default function ProfilePage() {
               </a>
             </div>
           )}
+          {birthDateLabel && (
+            <div className="flex items-center gap-1 transition-all duration-200">
+              <Cake className="w-3.5 h-3.5" />
+              <span>Born {birthDateLabel}</span>
+            </div>
+          )}
           {joinDate && (
             <div className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" />
               <span>Joined {joinDate}</span>
             </div>
           )}
+          {(nameChangeCount > 0 || isSelf) && (
+            <button
+              type="button"
+              onClick={() => setShowNameHistory((v) => !v)}
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>
+                Name changed {nameChangeCount} {nameChangeCount === 1 ? 'time' : 'times'}
+              </span>
+            </button>
+          )}
         </div>
+
+        {/* Instagram-style Former Names History */}
+        {showNameHistory && (
+          <div className="rounded-xl border border-border/80 bg-card/60 p-3 text-xs space-y-2 transition-all duration-200">
+            <p className="font-semibold text-foreground">
+              About this account · Name changes ({nameChangeCount})
+            </p>
+            {formerNames.length > 0 ? (
+              <ul className="space-y-1.5 text-muted-foreground">
+                {formerNames.map((entry, idx) => (
+                  <li key={idx} className="flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      {entry.display_name || entry.username} (@{entry.username})
+                    </span>
+                    {entry.changed_at && (
+                      <span className="shrink-0 text-[11px]">
+                        {format(new Date(entry.changed_at), 'MMM d, yyyy')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">No previous name changes recorded yet.</p>
+            )}
+          </div>
+        )}
 
         {/* Follow counts */}
         <div className="flex items-center gap-4 text-xs">

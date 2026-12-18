@@ -67,10 +67,14 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'avatar', 'banner_image', 'website', 'location', 'date_of_birth',
             'preferred_language', 'timezone',
             'is_verified', 'is_private', 'follower_count', 'following_count',
-            'post_count', 'created_at', 'is_following', 'is_self',
+            'post_count', 'name_change_count', 'former_names',
+            'created_at', 'is_following', 'is_self',
             'has_requested_follow', 'can_view_posts'
         ]
-        read_only_fields = ['id', 'email', 'follower_count', 'following_count', 'post_count', 'created_at']
+        read_only_fields = [
+            'id', 'email', 'follower_count', 'following_count',
+            'post_count', 'name_change_count', 'former_names', 'created_at'
+        ]
 
     def validate_preferred_language(self, value):
         val = (value or '').strip().lower()
@@ -88,12 +92,29 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return super().to_internal_value(mutable)
 
     def update(self, instance, validated_data):
+        from datetime import datetime, timezone as dt_timezone
         request = self.context.get('request')
         if request:
             if str(request.data.get('remove_banner', '')).lower() == 'true':
                 instance.banner_image = None
             if str(request.data.get('remove_avatar', '')).lower() == 'true':
                 instance.avatar = None
+
+        old_display = instance.display_name or ''
+        old_username = instance.username or ''
+        new_display = validated_data.get('display_name', old_display)
+        new_username = validated_data.get('username', old_username)
+
+        if new_display != old_display or new_username != old_username:
+            history = list(instance.former_names or [])
+            history.insert(0, {
+                'display_name': old_display,
+                'username': old_username,
+                'changed_at': datetime.now(dt_timezone.utc).isoformat(),
+            })
+            instance.former_names = history[:10]
+            instance.name_change_count = (instance.name_change_count or 0) + 1
+
         return super().update(instance, validated_data)
 
     def get_is_following(self, obj):
