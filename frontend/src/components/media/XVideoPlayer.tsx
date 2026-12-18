@@ -9,6 +9,7 @@ interface XVideoPlayerProps {
   src: string;
   poster?: string;
   className?: string;
+  onError?: () => void;
 }
 
 export const XVideoPlayer: React.FC<XVideoPlayerProps> = ({
@@ -16,6 +17,7 @@ export const XVideoPlayer: React.FC<XVideoPlayerProps> = ({
   src,
   poster,
   className = '',
+  onError,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -27,6 +29,7 @@ export const XVideoPlayer: React.FC<XVideoPlayerProps> = ({
   const [duration, setDuration] = useState(0);
   const [showControls, setShowControls] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [hasError, setHasError] = useState(false);
 
   // Sync mute state
   useEffect(() => {
@@ -126,6 +129,8 @@ export const XVideoPlayer: React.FC<XVideoPlayerProps> = ({
 
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
 
+  if (hasError) return null;
+
   return (
     <div
       ref={containerRef}
@@ -143,6 +148,10 @@ export const XVideoPlayer: React.FC<XVideoPlayerProps> = ({
         muted={isMuted}
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
+        onError={() => {
+          setHasError(true);
+          onError?.();
+        }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onWaiting={() => setIsBuffering(true)}

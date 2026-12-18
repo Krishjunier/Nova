@@ -16,8 +16,8 @@ export const MediaGrid: React.FC<{ media?: MediaItem[] }> = ({ media }) => {
 
   if (!media || media.length === 0) return null;
 
-  const audioItems = media.filter((m) => m.media_type === 'audio');
-  const videoItems = media.filter((m) => m.media_type === 'video');
+  const audioItems = media.filter((m) => m.media_type === 'audio' && !failedIds[m.id]);
+  const videoItems = media.filter((m) => m.media_type === 'video' && !failedIds[m.id]);
   const imageItems = media.filter(
     (m) => m.media_type !== 'audio' && m.media_type !== 'video' && !failedIds[m.id]
   );
@@ -35,7 +35,11 @@ export const MediaGrid: React.FC<{ media?: MediaItem[] }> = ({ media }) => {
       {/* Video Attachments (X / Twitter style exclusive playback & autopause) */}
       {videoItems.map((video) => (
         <div key={video.id} className="w-full">
-          <XVideoPlayer id={video.id} src={video.url} />
+          <XVideoPlayer
+            id={video.id}
+            src={video.url}
+            onError={() => setFailedIds((prev) => ({ ...prev, [video.id]: true }))}
+          />
         </div>
       ))}
 
@@ -85,6 +89,7 @@ export const MediaGrid: React.FC<{ media?: MediaItem[] }> = ({ media }) => {
             src={audio.url}
             title="Audio Briefing / Voice Broadcast"
             subtitle="NEXUS Global Audio Stream"
+            onError={() => setFailedIds((prev) => ({ ...prev, [audio.id]: true }))}
           />
         </div>
       ))}

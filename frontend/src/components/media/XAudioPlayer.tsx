@@ -10,6 +10,7 @@ interface XAudioPlayerProps {
   title?: string;
   subtitle?: string;
   className?: string;
+  onError?: () => void;
 }
 
 export const XAudioPlayer: React.FC<XAudioPlayerProps> = ({
@@ -18,6 +19,7 @@ export const XAudioPlayer: React.FC<XAudioPlayerProps> = ({
   title = 'Voice Broadcast / Audio Briefing',
   subtitle = 'High-Fidelity Audio Stream',
   className = '',
+  onError,
 }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -28,6 +30,7 @@ export const XAudioPlayer: React.FC<XAudioPlayerProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
+  const [hasError, setHasError] = useState(false);
 
   // Sync with activeMediaId
   useEffect(() => {
@@ -105,6 +108,8 @@ export const XAudioPlayer: React.FC<XAudioPlayerProps> = ({
   // Visualizer bar heights
   const bars = [35, 60, 40, 80, 50, 95, 70, 45, 65, 85, 40, 75, 55, 90, 60, 40, 80, 50, 70, 45];
 
+  if (hasError) return null;
+
   return (
     <div
       ref={containerRef}
@@ -117,6 +122,10 @@ export const XAudioPlayer: React.FC<XAudioPlayerProps> = ({
         preload="metadata"
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
+        onError={() => {
+          setHasError(true);
+          onError?.();
+        }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
         onEnded={() => {
