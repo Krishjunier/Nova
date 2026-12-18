@@ -136,8 +136,8 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         )}
 
         {/* Action Toolbar */}
-        <div className="flex items-center justify-between pt-2 border-t border-border/60">
-          <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
             <input
               ref={fileInputRef}
               type="file"
@@ -150,7 +150,9 @@ export const PostComposer: React.FC<PostComposerProps> = ({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 gap-1.5 px-2.5 text-xs text-primary hover:bg-primary/10 rounded-full"
+              className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs text-primary hover:bg-primary/10 rounded-full shrink-0"
+              aria-label={t('post.image')}
+              title={t('post.image')}
               onClick={() => {
                 if (fileInputRef.current) {
                   fileInputRef.current.accept = 'image/*';
@@ -158,14 +160,16 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 }
               }}
             >
-              <Image className="w-4 h-4" />
-              <span>{t('post.image')}</span>
+              <Image className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">{t('post.image')}</span>
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 gap-1.5 px-2.5 text-xs text-primary hover:bg-primary/10 rounded-full"
+              className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs text-primary hover:bg-primary/10 rounded-full shrink-0"
+              aria-label={t('post.video')}
+              title={t('post.video')}
               onClick={() => {
                 if (fileInputRef.current) {
                   fileInputRef.current.accept = 'video/*';
@@ -173,14 +177,16 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 }
               }}
             >
-              <Video className="w-4 h-4" />
-              <span>{t('post.video')}</span>
+              <Video className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">{t('post.video')}</span>
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 gap-1.5 px-2.5 text-xs text-primary hover:bg-primary/10 rounded-full"
+              className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs text-primary hover:bg-primary/10 rounded-full shrink-0"
+              aria-label={t('post.audio')}
+              title={t('post.audio')}
               onClick={() => {
                 if (fileInputRef.current) {
                   fileInputRef.current.accept = 'audio/*';
@@ -188,12 +194,12 @@ export const PostComposer: React.FC<PostComposerProps> = ({
                 }
               }}
             >
-              <Music className="w-4 h-4" />
-              <span>{t('post.audio')}</span>
+              <Music className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">{t('post.audio')}</span>
             </Button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 ml-auto">
             <span className={`text-xs ${charCount > maxChars - 50 ? 'text-destructive font-semibold' : 'text-muted-foreground'}`}>
               {maxChars - charCount}
             </span>

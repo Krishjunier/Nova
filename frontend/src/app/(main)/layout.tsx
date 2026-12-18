@@ -26,7 +26,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
   }, [initialize]);
 
   return (
-    <div className="min-h-screen bg-background flex justify-center">
+    <div className="min-h-screen bg-background flex justify-center overflow-x-hidden">
       <div className="w-full max-w-7xl flex justify-between">
         {/* Left Navigation Sidebar */}
         <Sidebar onOpenCompose={() => setComposeOpen(true)} />
@@ -34,14 +34,14 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
         {/* Central Content Area */}
         <main
           dir={dir}
-          className={`flex-1 min-w-0 min-h-screen pb-16 md:pb-0 ${
+          className={`flex-1 min-w-0 min-h-screen pb-20 md:pb-0 ${
             isMessagesRoute
-              ? 'max-w-5xl border-r border-border'
+              ? 'max-w-5xl md:border-r border-border'
               : isPulseArticleRoute
               ? 'max-w-[960px] mx-auto w-full'
               : isBookmarksRoute
-              ? 'max-w-3xl mx-auto border-r border-border'
-              : 'max-w-2xl border-r border-border'
+              ? 'max-w-3xl mx-auto md:border-r border-border'
+              : 'max-w-2xl md:border-r border-border'
           }`}
         >
           {children}
