@@ -25,7 +25,8 @@ dist/
 .npm
 
 # Media & Uploads
-media/
+/media/
+backend/media/
 uploads/
 backups/
 

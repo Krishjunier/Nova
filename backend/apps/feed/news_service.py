@@ -1158,6 +1158,9 @@ def query_global_news(
                 | Q(source_name__icontains=q.strip())
             )
 
+        # Prevent future-dated articles from dominating the feed
+        qs = qs.filter(published_at__lte=datetime.now(timezone.utc) + timedelta(minutes=2))
+
         decoded = decode_cursor(cursor)
         if decoded:
             c_dt, c_id = decoded
@@ -3852,8 +3855,47 @@ def get_intelligence_dashboard(task_metrics: dict) -> dict:
     avg_summary_word_count = round(sum(word_counts) / len(word_counts), 1) if word_counts else 0.0
 
     sum_metrics = cache.get("nexus_ai_pulse:summary_metrics") or {}
+    provider_health = credential_manager.get_health_summary()
+    latest_pub_obj = GlobalNewsArticle.objects.filter(published_at__lte=now + timedelta(minutes=2)).order_by("-published_at").first()
+    latest_ing_obj = GlobalNewsArticle.objects.order_by("-ingested_at").first()
+    last_ing_iso = ing_metrics.get("last_successful_ingestion") or (
+        latest_ing_obj.ingested_at.isoformat() if latest_ing_obj else None
+    )
+    ing_age_min = None
+    if last_ing_iso:
+        try:
+            ing_dt = parse_datetime(str(last_ing_iso))
+            if ing_dt:
+                if ing_dt.tzinfo is None:
+                    ing_dt = ing_dt.replace(tzinfo=timezone.utc)
+                ing_age_min = max(0.0, (now - ing_dt).total_seconds() / 60.0)
+        except Exception:
+            ing_age_min = None
+    if ing_age_min is None or total_articles == 0:
+        freshness_status = "unavailable"
+    elif ing_age_min <= 15.0:
+        freshness_status = "live"
+    elif ing_age_min <= 30.0:
+        freshness_status = "delayed"
+    else:
+        freshness_status = "stale"
+
+    active_providers = sum(1 for v in provider_health.values() if isinstance(v, dict) and v.get("status") == "ok")
+    failed_providers = sum(1 for v in provider_health.values() if isinstance(v, dict) and v.get("status") == "error")
+    new_articles_added_today = GlobalNewsArticle.objects.filter(ingested_at__gte=today_start).count()
+
     return {
         "total_articles": total_articles,
+        "news_freshness": {
+            "status": freshness_status,
+            "last_successful_ingestion": last_ing_iso,
+            "ingestion_age_minutes": round(ing_age_min, 1) if ing_age_min is not None else None,
+            "latest_published_at": latest_pub_obj.published_at.isoformat() if latest_pub_obj else None,
+            "articles_fetched_today": articles_today,
+            "new_articles_added_today": new_articles_added_today,
+            "active_providers": active_providers,
+            "failed_providers": failed_providers,
+        },
         "valid_descriptions_count": valid_descriptions_count,
         "description_coverage_pct": description_coverage_pct,
         "valid_summaries_count": valid_summaries_count,

@@ -611,8 +611,25 @@ export default function NexusPulsePage() {
     getNextPageParam: (lastPage: any) =>
       lastPage?.pagination?.has_next ? lastPage.pagination.next_cursor : undefined,
     enabled: isFeedTab && (activeTab !== 'saved' || !!user),
+    refetchInterval: 120_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
+
+  // Refresh feed automatically when returning to the tab after >= 30s away
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+      } else if (document.visibilityState === 'visible' && hiddenAt > 0 && Date.now() - hiddenAt >= 30_000) {
+        queryClient.invalidateQueries({ queryKey: ['nexus-news'] });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [queryClient]);
 
   // Deduplicate stories across cursor pages by ID
   const articles: NewsArticle[] = [];

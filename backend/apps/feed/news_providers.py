@@ -189,12 +189,29 @@ def _request_with_retry(url: str, params: dict = None, headers: dict = None, tim
     raise last_exc
 
 
+_TZ_OFFSETS = {
+    "EST": "-0500",
+    "EDT": "-0400",
+    "CST": "-0600",
+    "CDT": "-0500",
+    "MST": "-0700",
+    "MDT": "-0600",
+    "PST": "-0800",
+    "PDT": "-0700",
+    "GMT": "+0000",
+    "UTC": "+0000",
+}
+
+
 def _parse_pub_date(raw_date: str) -> datetime:
     now = datetime.now(timezone.utc)
     if not raw_date:
         return now
+    normalized = raw_date.strip()
+    for tz_abbr, offset in _TZ_OFFSETS.items():
+        normalized = re.sub(rf"\b{tz_abbr}\b", offset, normalized)
     try:
-        dt = parsedate_to_datetime(raw_date)
+        dt = parsedate_to_datetime(normalized)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         dt_utc = dt.astimezone(timezone.utc)
@@ -203,7 +220,7 @@ def _parse_pub_date(raw_date: str) -> datetime:
         pass
     for fmt in ("%Y%m%dT%H%M%SZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
         try:
-            dt_utc = datetime.strptime(raw_date.strip(), fmt).replace(tzinfo=timezone.utc)
+            dt_utc = datetime.strptime(normalized, fmt).replace(tzinfo=timezone.utc)
             return now if dt_utc > now else dt_utc
         except Exception:
             continue
@@ -245,6 +262,7 @@ def fetch_gdelt_articles(limit: int = 15, categories: list[str] | None = None) -
 
     per_query = max(4, min(10, limit))
     ok_queries = 0
+    consecutive_failures = 0
     for cat_slug, query_str in queries:
         params = {
             "query": query_str,
@@ -256,6 +274,7 @@ def fetch_gdelt_articles(limit: int = 15, categories: list[str] | None = None) -
         try:
             resp = _request_with_retry(url, params=params, timeout=7)
             data = resp.json()
+            consecutive_failures = 0
             for item in data.get("articles", []):
                 art_url = item.get("url", "")
                 if art_url in seen_urls:
@@ -281,6 +300,10 @@ def fetch_gdelt_articles(limit: int = 15, categories: list[str] | None = None) -
             time.sleep(0.25)
         except Exception as exc:
             logger.warning("GDELT query (%s) error: %s", cat_slug, exc)
+            consecutive_failures += 1
+            if consecutive_failures >= 2:
+                logger.warning("GDELT circuit-breaker tripped after %d consecutive failures; continuing with other providers.", consecutive_failures)
+                break
             continue
 
     status_str = "ok" if ok_queries > 0 else "error"

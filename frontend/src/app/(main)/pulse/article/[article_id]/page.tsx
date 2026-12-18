@@ -70,6 +70,7 @@ interface ArticleDetail {
   subcategory: string;
   topic: string;
   labels: string[];
+  hashtags?: string[];
   also_reported_by: string[];
   corroboration_count: number;
   published_at: string;
@@ -792,37 +793,39 @@ export default function PulseArticleDetailPage() {
   return (
     <div className="min-h-screen bg-background pb-16">
       {/* Sticky Top Bar */}
-      <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && window.history.length > 1) {
-                router.back();
-              } else {
-                router.push('/pulse');
-              }
-            }}
-            className="w-8 h-8 rounded-full bg-secondary/80 hover:bg-secondary flex items-center justify-center text-foreground cursor-pointer shrink-0 transition-colors"
-            aria-label={t('pulse.back_to_pulse')}
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-          <Link href="/pulse" className="text-sm font-semibold text-foreground hover:text-primary transition-colors truncate">
-            {t('pulse.back_to_pulse')}
-          </Link>
+      <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border/70">
+        <div className="max-w-[960px] mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.history.length > 1) {
+                  router.back();
+                } else {
+                  router.push('/pulse');
+                }
+              }}
+              className="w-8 h-8 rounded-full bg-secondary/80 hover:bg-secondary flex items-center justify-center text-foreground cursor-pointer shrink-0 transition-colors"
+              aria-label={t('pulse.back_to_pulse')}
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <Link href="/pulse" className="text-sm font-semibold text-foreground hover:text-primary transition-colors truncate">
+              {t('pulse.back_to_pulse')}
+            </Link>
+          </div>
         </div>
       </header>
 
       {detailLoading ? (
-        <div className="p-4 space-y-4 animate-pulse">
+        <div className="max-w-[960px] mx-auto px-4 sm:px-6 py-6 space-y-6 animate-pulse">
+          <div className="h-4 w-48 bg-secondary rounded" />
+          <div className="h-8 w-3/4 bg-secondary rounded" />
           <div className="w-full aspect-video rounded-xl bg-secondary" />
-          <div className="h-6 w-3/4 bg-secondary rounded" />
-          <div className="h-4 w-full bg-secondary/70 rounded" />
-          <div className="h-4 w-2/3 bg-secondary/60 rounded" />
+          <div className="h-28 w-full bg-secondary/70 rounded-xl" />
         </div>
       ) : detailError || !article ? (
-        <div className="py-16 px-4 text-center space-y-3">
+        <div className="max-w-[960px] mx-auto py-16 px-4 sm:px-6 text-center space-y-3">
           <AlertCircle className="w-8 h-8 text-destructive mx-auto" />
           <p className="text-sm font-bold text-foreground">Could not load this news article</p>
           <div className="flex items-center justify-center gap-2">
@@ -835,57 +838,60 @@ export default function PulseArticleDetailPage() {
           </div>
         </div>
       ) : (
-        <main dir={dir} className="divide-y divide-border/70">
+        <main dir={dir} className="max-w-[960px] mx-auto px-4 sm:px-6 py-6 space-y-6">
           {/* Article Section */}
-          <article className="px-4 sm:px-6 py-5 space-y-5">
-            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-              <div className="flex items-center gap-2 font-semibold text-primary uppercase tracking-wide">
-                <span>
-                  {article.country_flag} {article.country_name}
-                </span>
-                <span className="text-muted-foreground">·</span>
-                <span>
-                  {tCategory(article.category, article.topic || article.category)}
-                  {article.subcategory ? ` · ${article.subcategory}` : ''}
-                </span>
-              </div>
-              <span className="text-muted-foreground text-xs">
-                Published {formatDistanceToNowStrict(new Date(article.published_at), { addSuffix: true })}
-              </span>
-            </div>
-
-            {((article.labels && article.labels.length > 0) || article.is_translated) && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {(article.labels || []).map((lbl) => (
-                  <span
-                    key={lbl}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                      lbl === 'Breaking'
-                        ? 'bg-red-500/15 text-red-400 border-red-500/30'
-                        : lbl === 'Verified Sources'
-                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                        : 'bg-secondary text-muted-foreground border-border/60'
-                    }`}
-                  >
-                    {lbl}
+          <article className="space-y-6">
+            {/* Article Header: Country · Category · Subcategory + Published Time -> Headline -> Badges */}
+            <header className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                <div className="flex items-center gap-2 font-semibold text-primary uppercase tracking-wide">
+                  <span>
+                    {article.country_flag} {article.country_name}
                   </span>
-                ))}
-                {article.is_translated && (
-                  <button
-                    type="button"
-                    onClick={() => setShowOriginal((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-primary/10 text-primary border border-primary/20 cursor-pointer"
-                  >
-                    <Languages className="w-3 h-3" />
-                    {showOriginal ? 'View Translated' : 'View Original'}
-                  </button>
-                )}
+                  <span className="text-muted-foreground">·</span>
+                  <span>
+                    {tCategory(article.category, article.topic || article.category)}
+                    {article.subcategory ? ` · ${article.subcategory}` : ''}
+                  </span>
+                </div>
+                <span className="text-muted-foreground text-xs">
+                  Published {formatDistanceToNowStrict(new Date(article.published_at), { addSuffix: true })}
+                </span>
               </div>
-            )}
 
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground leading-tight tracking-tight">
-              {showOriginal && article.original_headline ? article.original_headline : article.headline}
-            </h1>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground leading-tight tracking-tight">
+                {showOriginal && article.original_headline ? article.original_headline : article.headline}
+              </h1>
+
+              {((article.labels && article.labels.length > 0) || article.is_translated) && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {(article.labels || []).map((lbl) => (
+                    <span
+                      key={lbl}
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        lbl === 'Breaking'
+                          ? 'bg-red-500/15 text-red-400 border-red-500/30'
+                          : lbl === 'Verified Sources'
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : 'bg-secondary text-muted-foreground border-border/60'
+                      }`}
+                    >
+                      {lbl}
+                    </span>
+                  ))}
+                  {article.is_translated && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOriginal((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-primary/10 text-primary border border-primary/20 cursor-pointer"
+                    >
+                      <Languages className="w-3 h-3" />
+                      {showOriginal ? 'View Translated' : 'View Original'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </header>
 
             {/* Featured 16:9 Visual or Sandboxed Video Player */}
             {article.video_embed_url ? (
@@ -906,7 +912,7 @@ export default function PulseArticleDetailPage() {
             )}
 
             {/* Publisher & AI Summary */}
-            <div className="p-4 rounded-xl bg-secondary/35 border border-border/60 space-y-3">
+            <div className="p-4 sm:p-5 rounded-xl bg-secondary/35 border border-border/60 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                 <div className="flex items-center gap-2 font-semibold text-foreground">
                   <PublisherBadge sourceName={article.source_name} />
@@ -916,7 +922,7 @@ export default function PulseArticleDetailPage() {
                   {t('pulse.ai_summary_by_nova')}
                 </span>
               </div>
-              <p className="text-[15px] text-foreground/95 leading-relaxed">
+              <p className="text-[15px] sm:text-base text-foreground/95 leading-[1.65]">
                 {(showOriginal && article.original_summary ? article.original_summary : article.nova_summary) ||
                   'Summary unavailable · Read original article for full details.'}
               </p>
@@ -935,7 +941,7 @@ export default function PulseArticleDetailPage() {
                   onClick={handleListen}
                   title={isSpeaking ? 'Stop listening' : 'Listen to article'}
                   aria-label={isSpeaking ? 'Stop listening' : 'Listen to article'}
-                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer ${
                     isSpeaking
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-secondary/80 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/60'
@@ -947,74 +953,94 @@ export default function PulseArticleDetailPage() {
               </div>
             </div>
 
+            {/* Article Hashtags */}
+            {article.hashtags && article.hashtags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2" aria-label="Article hashtags">
+                {article.hashtags.map((tag) => {
+                  const normalizedTag = tag.startsWith('#') ? tag : `#${tag}`;
+                  return (
+                    <Link
+                      key={normalizedTag}
+                      href={`/pulse?hashtag=${encodeURIComponent(normalizedTag)}`}
+                      className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-colors"
+                    >
+                      {normalizedTag}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Social Interaction Toolbar */}
-            <div className="flex items-center gap-2 py-2.5 border-y border-border/70 flex-wrap">
-              <button
-                type="button"
-                onClick={handleLike}
-                aria-label="Like article"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                  interactions.is_liked
-                    ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                    : 'bg-secondary/80 hover:bg-secondary text-foreground'
-                }`}
-              >
-                <Heart className={`w-3.5 h-3.5 ${interactions.is_liked ? 'fill-current' : ''}`} />
-                <span>{interactions.like_count ?? 0}</span>
-              </button>
+            <div className="flex items-center justify-between gap-3 py-3 border-y border-border/70 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleLike}
+                  aria-label="Like article"
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    interactions.is_liked
+                      ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                      : 'bg-secondary/80 hover:bg-secondary text-foreground'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${interactions.is_liked ? 'fill-current' : ''}`} />
+                  <span>{interactions.like_count ?? 0}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => commentInputRef.current?.focus()}
-                aria-label="Jump to comments"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-semibold text-foreground cursor-pointer transition-colors"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>{totalComments}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => commentInputRef.current?.focus()}
+                  aria-label="Jump to comments"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-semibold text-foreground cursor-pointer transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>{totalComments}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={handleRepost}
-                aria-label="Repost article"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                  interactions.is_reposted
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-secondary/80 hover:bg-secondary text-foreground'
-                }`}
-              >
-                <Repeat2 className="w-3.5 h-3.5" />
-                <span>{interactions.repost_count ?? 0}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleRepost}
+                  aria-label="Repost article"
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    interactions.is_reposted
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-secondary/80 hover:bg-secondary text-foreground'
+                  }`}
+                >
+                  <Repeat2 className="w-3.5 h-3.5" />
+                  <span>{interactions.repost_count ?? 0}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={handleBookmark}
-                aria-label="Bookmark article"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                  interactions.is_bookmarked
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-secondary/80 hover:bg-secondary text-foreground'
-                }`}
-              >
-                <Bookmark className={`w-3.5 h-3.5 ${interactions.is_bookmarked ? 'fill-current' : ''}`} />
-                <span>{interactions.is_bookmarked ? 'Saved' : 'Bookmark'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleBookmark}
+                  aria-label="Bookmark article"
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    interactions.is_bookmarked
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-secondary/80 hover:bg-secondary text-foreground'
+                  }`}
+                >
+                  <Bookmark className={`w-3.5 h-3.5 ${interactions.is_bookmarked ? 'fill-current' : ''}`} />
+                  <span>{interactions.is_bookmarked ? 'Saved' : 'Bookmark'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={handleShare}
-                aria-label="Share article"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-semibold text-foreground cursor-pointer transition-colors"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>Share</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  aria-label="Share article"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-secondary/80 hover:bg-secondary text-xs font-semibold text-foreground cursor-pointer transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share</span>
+                </button>
+              </div>
 
-              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground sm:ml-auto">
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <Eye className="w-3.5 h-3.5" />
                 {interactions.view_count ?? 0} views
-                <span className="mx-1">·</span>
+                <span className="mx-0.5">·</span>
                 <BarChart3 className="w-3.5 h-3.5 text-primary" />
                 {interactions.engagement_rate_pct ?? 0}% eng.
               </span>
@@ -1061,7 +1087,7 @@ export default function PulseArticleDetailPage() {
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <input
                       ref={askInputRef}
                       type="text"
@@ -1296,6 +1322,21 @@ export default function PulseArticleDetailPage() {
                             <p className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors leading-snug">
                               {src.headline}
                             </p>
+                            {src.hashtags && src.hashtags.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {src.hashtags.slice(0, 3).map((tag) => {
+                                  const normalizedTag = tag.startsWith('#') ? tag : `#${tag}`;
+                                  return (
+                                    <span
+                                      key={normalizedTag}
+                                      className="text-[10px] font-medium text-primary/90"
+                                    >
+                                      {normalizedTag}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         </Link>
                       );
@@ -1307,8 +1348,8 @@ export default function PulseArticleDetailPage() {
           </article>
 
           {/* Comments & Discussion Section */}
-          <section id="comments" className="divide-y divide-border/70">
-            <div className="px-4 sm:px-6 py-4 space-y-3">
+          <section id="comments" className="pt-6 border-t border-border/70 divide-y divide-border/70">
+            <div className="pb-4 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-sm font-extrabold text-foreground flex items-center gap-2">
                   <span>Discussion ({totalComments})</span>

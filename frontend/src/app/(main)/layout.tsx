@@ -32,14 +32,14 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
         {/* Central Content Area */}
         <main
           dir={dir}
-          className={`flex-1 min-w-0 border-r border-border min-h-screen pb-16 md:pb-0 ${
+          className={`flex-1 min-w-0 min-h-screen pb-16 md:pb-0 ${
             isMessagesRoute
-              ? 'max-w-5xl'
+              ? 'max-w-5xl border-r border-border'
               : isPulseArticleRoute
-              ? 'max-w-4xl mx-auto'
+              ? 'max-w-[960px] mx-auto w-full'
               : isBookmarksRoute
-              ? 'max-w-3xl mx-auto'
-              : 'max-w-2xl'
+              ? 'max-w-3xl mx-auto border-r border-border'
+              : 'max-w-2xl border-r border-border'
           }`}
         >
           {children}
