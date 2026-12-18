@@ -69,8 +69,15 @@ export async function signInWithGoogle() {
     });
 
     const userData = res.data?.user || res.data;
-    if (typeof window !== 'undefined' && userData) {
-      localStorage.setItem('nexus_user', JSON.stringify(userData));
+    if (typeof window !== 'undefined') {
+      if (res.data?.is_new_user) {
+        sessionStorage.setItem('nova_prompt_language', '1');
+      } else {
+        sessionStorage.removeItem('nova_prompt_language');
+      }
+      if (userData) {
+        localStorage.setItem('nexus_user', JSON.stringify(userData));
+      }
     }
     return userData;
   } catch (error: any) {
@@ -97,8 +104,15 @@ export async function signInWithFirebaseEmail(email: string, pass: string) {
     });
 
     const userData = res.data?.user || res.data;
-    if (typeof window !== 'undefined' && userData) {
-      localStorage.setItem('nexus_user', JSON.stringify(userData));
+    if (typeof window !== 'undefined') {
+      if (res.data?.is_new_user) {
+        sessionStorage.setItem('nova_prompt_language', '1');
+      } else {
+        sessionStorage.removeItem('nova_prompt_language');
+      }
+      if (userData) {
+        localStorage.setItem('nexus_user', JSON.stringify(userData));
+      }
     }
     return userData;
   } catch (error: any) {
@@ -125,8 +139,15 @@ export async function signUpWithFirebaseEmail(email: string, pass: string, displ
     });
 
     const userData = res.data?.user || res.data;
-    if (typeof window !== 'undefined' && userData) {
-      localStorage.setItem('nexus_user', JSON.stringify(userData));
+    if (typeof window !== 'undefined') {
+      if (res.data?.is_new_user) {
+        sessionStorage.setItem('nova_prompt_language', '1');
+      } else {
+        sessionStorage.removeItem('nova_prompt_language');
+      }
+      if (userData) {
+        localStorage.setItem('nexus_user', JSON.stringify(userData));
+      }
     }
     return userData;
   } catch (error: any) {

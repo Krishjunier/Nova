@@ -82,6 +82,7 @@ class LoginView(views.APIView):
         profile_data = UserProfileSerializer(user, context={'request': request}).data
         res = dict(profile_data)
         res['user'] = profile_data
+        res['is_new_user'] = is_new_user
         return Response(res, status=status.HTTP_200_OK)
 
 
@@ -101,7 +102,9 @@ class FirebaseAuthView(views.APIView):
 
         # Find or create user
         user = User.objects.filter(email__iexact=email).first()
+        is_new_user = False
         if not user:
+            is_new_user = True
             base_username = re.sub(r'[^a-zA-Z0-9_]', '', email.split('@')[0])[:20] or 'user'
             username = base_username
             counter = 1
@@ -124,6 +127,7 @@ class FirebaseAuthView(views.APIView):
         profile_data = UserProfileSerializer(user, context={'request': request}).data
         res = dict(profile_data)
         res['user'] = profile_data
+        res['is_new_user'] = is_new_user
         return Response(res, status=status.HTTP_200_OK)
 
 
