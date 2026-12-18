@@ -37,10 +37,13 @@ export default function LoginPage() {
       window.location.href = '/home';
     } catch (err: any) {
       console.error('Login Error:', err);
+      const status = err?.response?.status;
       setError(
         err?.response?.data?.non_field_errors?.[0] ||
         err?.response?.data?.detail ||
-        err?.message ||
+        (status === 404
+          ? 'Authentication backend is not connected yet (BACKEND_URL is not configured on this deployment).'
+          : err?.message) ||
         'Invalid username/email or password.'
       );
     } finally {

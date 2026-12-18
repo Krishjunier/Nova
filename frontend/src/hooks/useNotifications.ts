@@ -74,8 +74,14 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
     let sse: EventSource | null = null;
     let isCleanedUp = false;
 
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-    const wsUrl = apiUrl.replace(/^http/, 'ws');
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || (isLocalHost ? 'http://localhost:8000' : '');
+    const configuredWsUrl =
+      process.env.NEXT_PUBLIC_WS_URL || (apiUrl ? apiUrl.replace(/^http/, 'ws') : '');
+    const wsUrl = configuredWsUrl;
+    if (!wsUrl) return;
 
     try {
       ws = new WebSocket(`${wsUrl}/ws/notifications/`);

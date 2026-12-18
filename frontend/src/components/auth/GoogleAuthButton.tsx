@@ -39,6 +39,11 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
         message = 'Only one popup request allowed at a time.';
       } else if (code === 'auth/network-request-failed') {
         message = 'Network connection issue. Please check your internet.';
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        message = `Google Sign-In is not authorized for "${host}". Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+      } else if (err?.response?.status === 404 || err?.response?.status >= 500) {
+        message = 'Authentication backend is not connected yet. Check BACKEND_URL configuration.';
       } else if (err?.message) {
         message = err.message;
       }
