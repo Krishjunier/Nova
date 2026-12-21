@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Check, ImagePlus, Loader2, RotateCcw, Shuffle, Sparkles, UserCheck, X } from 'lucide-react';
+import { Camera, Check, ImagePlus, Loader2, RotateCcw, Shuffle, Sparkles, UserCheck, Wand2, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { api } from '@/lib/api';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import {
@@ -92,11 +93,23 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
   currentPhotoUrl,
   initialConfig,
 }) => {
+  const [studioMode, setStudioMode] = useState<'ai' | 'customizer'>('ai');
   const [config, setConfig] = useState<AvatarConfig>({ ...DEFAULT_CONFIG, ...(initialConfig || {}) });
   const [activeTab, setActiveTab] = useState<TabId>('face');
   const [exporting, setExporting] = useState(false);
   const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+
+  // AI 3D Avatar Generator state
+  const [aiSourceFile, setAiSourceFile] = useState<File | null>(null);
+  const [aiSourcePreview, setAiSourcePreview] = useState<string | null>(null);
+  const [aiStyle, setAiStyle] = useState<'casual' | 'streetwear' | 'formal' | 'sporty' | 'cyberpunk'>('casual');
+  const [aiBackdrop, setAiBackdrop] = useState<string>('NOVA Purple');
+  const [aiPose, setAiPose] = useState<'wave_hi' | 'smile' | 'cool'>('wave_hi');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiResultUrl, setAiResultUrl] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -219,6 +232,26 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
 
   const handleSnapSelfie = () => {
     if (!videoRef.current) return;
+    if (studioMode === 'ai') {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(videoRef.current, 0, 0, 512, 512);
+        c.toBlob((blob) => {
+          if (blob) {
+            const f = new File([blob], `selfie-${Date.now()}.jpg`, { type: 'image/jpeg' });
+            setAiSourceFile(f);
+            setAiSourcePreview(URL.createObjectURL(blob));
+            setAiResultUrl(null);
+            setAiError(null);
+          }
+        }, 'image/jpeg', 0.92);
+      }
+      stopCamera();
+      return;
+    }
     applyPhotoToAvatar(videoRef.current, videoRef.current.videoWidth || 128, videoRef.current.videoHeight || 128);
     stopCamera();
   };
@@ -228,7 +261,62 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
     e.target.value = '';
     if (!file) return;
     const objUrl = URL.createObjectURL(file);
+    if (studioMode === 'ai') {
+      setAiSourceFile(file);
+      setAiSourcePreview(objUrl);
+      setAiResultUrl(null);
+      setAiError(null);
+      return;
+    }
     void handleAnalyzePhotoUrl(objUrl);
+  };
+
+  const handleGenerateAiAvatar = async () => {
+    setAiGenerating(true);
+    setAiError(null);
+    try {
+      const fd = new FormData();
+      if (aiSourceFile) {
+        fd.append('photo', aiSourceFile);
+      }
+      fd.append('style', aiStyle);
+      fd.append('backdrop', aiBackdrop);
+      fd.append('expression', aiPose);
+
+      const res = await api.post('/api/accounts/avatar/generate/', fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 65_000,
+      });
+      if (res.data?.image_data_url) {
+        setAiResultUrl(res.data.image_data_url);
+        toast.success('AI 3D Avatar generated!');
+      } else {
+        setAiError('No image returned by AI provider.');
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.message || 'Could not generate AI 3D avatar.';
+      setAiError(msg);
+      toast.error(msg);
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleSaveAiAvatar = async () => {
+    if (!aiResultUrl) return;
+    setExporting(true);
+    try {
+      const resp = await fetch(aiResultUrl);
+      const blob = await resp.blob();
+      const file = new File([blob], `nova-ai-3d-avatar-${Date.now()}.png`, { type: blob.type || 'image/png' });
+      const previewUrl = URL.createObjectURL(blob);
+      onSave(file, previewUrl, config);
+      onOpenChange(false);
+    } catch {
+      toast.error('Failed to prepare generated 3D avatar.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const bg = BG_OPTIONS.find((b) => b.id === config.bgId) || BG_OPTIONS[0];
@@ -326,6 +414,34 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
           </div>
         </DialogHeader>
 
+        {/* Studio Mode Switcher: AI 3D Avatar vs 3D Customizer */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-secondary/50 border border-border/60">
+          <button
+            type="button"
+            onClick={() => setStudioMode('ai')}
+            className={`py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors ${
+              studioMode === 'ai'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5 text-primary" />
+            <span>AI 3D Avatar</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode('customizer')}
+            className={`py-2 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors ${
+              studioMode === 'customizer'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-primary" />
+            <span>3D Customizer</span>
+          </button>
+        </div>
+
         {/* Photo-to-Avatar & Selfie Capture Bar */}
         <div className="flex flex-wrap items-center justify-center gap-2">
           {currentPhotoUrl && (
@@ -333,12 +449,22 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
               type="button"
               variant="outline"
               size="sm"
-              disabled={analyzingPhoto}
-              onClick={() => handleAnalyzePhotoUrl(currentPhotoUrl)}
+              disabled={analyzingPhoto || aiGenerating}
+              onClick={() => {
+                if (studioMode === 'ai') {
+                  setAiSourceFile(null);
+                  setAiSourcePreview(currentPhotoUrl);
+                  setAiResultUrl(null);
+                  setAiError(null);
+                  toast.info('Using your current profile photo as reference.');
+                } else {
+                  void handleAnalyzePhotoUrl(currentPhotoUrl);
+                }
+              }}
               className="rounded-full h-8 px-3 text-xs gap-1.5 border-primary/40 hover:bg-primary/10"
             >
               {analyzingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 text-primary" />}
-              <span>From Profile Photo</span>
+              <span>Use Profile Photo</span>
             </Button>
           )}
           <Button
@@ -393,6 +519,143 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
           </div>
         )}
 
+        {studioMode === 'ai' ? (
+          <div className="space-y-4">
+            {/* Circular AI Preview */}
+            <div className="flex flex-col items-center gap-2 py-1">
+              <div className="relative w-48 h-48 sm:w-52 sm:h-52 rounded-full overflow-hidden ring-4 ring-primary/30 shadow-xl bg-secondary/40 flex items-center justify-center">
+                {aiGenerating ? (
+                  <div className="flex flex-col items-center justify-center gap-2 text-center px-4 animate-pulse">
+                    <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                    <span className="text-xs font-semibold text-foreground">Sculpting your 3D avatar...</span>
+                  </div>
+                ) : aiResultUrl ? (
+                  <img src={aiResultUrl} alt="Generated AI 3D Avatar" className="w-full h-full object-cover" />
+                ) : aiSourcePreview || currentPhotoUrl ? (
+                  <img
+                    src={aiSourcePreview || currentPhotoUrl || ''}
+                    alt="Reference photo"
+                    className="w-full h-full object-cover opacity-80"
+                  />
+                ) : (
+                  <div className="text-center px-4 text-xs text-muted-foreground space-y-1">
+                    <Wand2 className="w-7 h-7 mx-auto text-primary/70" />
+                    <p>Take a selfie or upload a photo to generate your 3D avatar</p>
+                  </div>
+                )}
+              </div>
+              <span className="text-[11px] text-muted-foreground">
+                {aiResultUrl ? 'Instagram-style 3D render ready' : 'Reference photo → Pixar/Meta 3D Avatar'}
+              </span>
+            </div>
+
+            {aiError && (
+              <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/25 text-xs text-destructive flex flex-col gap-2">
+                <span>{aiError}</span>
+                <button
+                  type="button"
+                  onClick={() => setStudioMode('customizer')}
+                  className="text-left text-primary font-semibold hover:underline"
+                >
+                  Switch to 3D Customizer →
+                </button>
+              </div>
+            )}
+
+            {/* Style, Pose, Backdrop Controls */}
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-muted-foreground">Outfit Style</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    ['casual', 'Casual Hoodie'],
+                    ['streetwear', 'Streetwear'],
+                    ['formal', 'Formal'],
+                    ['sporty', 'Sporty'],
+                    ['cyberpunk', 'Cyberpunk'],
+                  ] as const).map(([val, label]) => (
+                    <Button
+                      key={val}
+                      type="button"
+                      size="sm"
+                      variant={aiStyle === val ? 'default' : 'outline'}
+                      onClick={() => setAiStyle(val)}
+                      className="rounded-full text-xs h-7 px-3"
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-muted-foreground">Pose</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    ['wave_hi', 'Wave Hi 👋'],
+                    ['smile', 'Warm Smile'],
+                    ['cool', 'Cool'],
+                  ] as const).map(([val, label]) => (
+                    <Button
+                      key={val}
+                      type="button"
+                      size="sm"
+                      variant={aiPose === val ? 'default' : 'outline'}
+                      onClick={() => setAiPose(val)}
+                      className="rounded-full text-xs h-7 px-3"
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-muted-foreground">Backdrop</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {AVATAR_BG_OPTIONS.slice(0, 5).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setAiBackdrop(b.label)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold text-white border-2 ${
+                        aiBackdrop === b.label ? 'border-white ring-2 ring-primary' : 'border-transparent'
+                      }`}
+                      style={{ background: `linear-gradient(135deg, ${b.c1}, ${b.c2})` }}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={aiGenerating}
+                onClick={handleGenerateAiAvatar}
+                className="rounded-full px-4 text-xs font-semibold gap-1.5"
+              >
+                {aiGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5 text-primary" />}
+                <span>{aiResultUrl ? 'Regenerate' : 'Generate 3D Avatar'}</span>
+              </Button>
+              {aiResultUrl && (
+                <Button
+                  type="button"
+                  disabled={exporting}
+                  onClick={handleSaveAiAvatar}
+                  className="rounded-full px-5 text-xs font-semibold gap-1.5"
+                >
+                  {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>Save Avatar</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Live 3D Avatar Preview (drag horizontally to rotate) */}
         <div className="flex flex-col items-center py-1 gap-1.5">
           <div className="w-48 h-48 sm:w-52 sm:h-52 rounded-full overflow-hidden ring-4 ring-primary/30 shadow-xl bg-background">
@@ -711,6 +974,8 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
             <span>Use this Avatar</span>
           </Button>
         </div>
+        </>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -4,7 +4,8 @@ from .views import (
     LoginView, LogoutView, SessionCheckView, CSRFTokenView,
     ProfileDetailView, FollowToggleView, FollowersListView, FollowingListView,
     PasswordChangeView, BlockToggleView, MuteToggleView, FirebaseAuthView,
-    FollowRequestListView, FollowRequestActionView, FollowerRemoveView
+    FollowRequestListView, FollowRequestActionView, FollowerRemoveView,
+    Generate3DAvatarView,
 )
 
 urlpatterns = [
@@ -18,6 +19,7 @@ urlpatterns = [
     path('logout/', LogoutView.as_view(), name='logout'),
     path('session/', SessionCheckView.as_view(), name='session-check'),
     path('password/change/', PasswordChangeView.as_view(), name='password-change'),
+    path('avatar/generate/', Generate3DAvatarView.as_view(), name='generate-3d-avatar'),
     path('profile/<str:username>/', ProfileDetailView.as_view(), name='profile-detail'),
     path('profile/<str:username>/follow/', FollowToggleView.as_view(), name='follow-toggle'),
     path('profile/<str:username>/followers/', FollowersListView.as_view(), name='followers-list'),

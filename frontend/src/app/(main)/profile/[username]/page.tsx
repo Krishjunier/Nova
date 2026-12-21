@@ -266,17 +266,17 @@ export default function ProfilePage() {
                 <UserAvatar user={profile} size="2xl" className="w-24 h-24 sm:w-28 sm:h-28 text-3xl" />
               </div>
 
-              {/* Back: Live Waving 3D Avatar (lazy-mounted when flipped) or avatar_image fallback */}
+              {/* Back: Crisp AI/3D Rendered Avatar Image with float animation, or Avatar3DCanvas fallback */}
               {has3DAvatar && (
                 <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden bg-gradient-to-br from-violet-600 via-primary to-indigo-700 [backface-visibility:hidden] [transform:rotateY(180deg)]">
-                  {avatarFlipped && profile.avatar_config && Object.keys(profile.avatar_config).length > 0 ? (
-                    <Avatar3DCanvas config={profile.avatar_config} mode="wave" />
-                  ) : profile.avatar_image ? (
+                  {profile.avatar_image ? (
                     <img
                       src={profile.avatar_image}
                       alt={`${profile.display_name || profile.username}'s 3D Avatar`}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"
                     />
+                  ) : avatarFlipped && profile.avatar_config && Object.keys(profile.avatar_config).length > 0 ? (
+                    <Avatar3DCanvas config={profile.avatar_config} mode="wave" />
                   ) : null}
                 </div>
               )}

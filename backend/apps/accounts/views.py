@@ -563,3 +563,217 @@ class MuteToggleView(views.APIView):
             mute_obj.delete()
             return Response({'muted': False}, status=status.HTTP_200_OK)
         return Response({'muted': True}, status=status.HTTP_201_CREATED)
+
+
+_AVATAR_GEN_DAILY_LIMIT = 5
+_AVATAR_GEN_FALLBACK_COUNTS: dict[str, int] = {}
+
+
+def _build_3d_avatar_prompt(style: str, backdrop: str, expression: str) -> str:
+    style_map = {
+        'casual': 'modern purple or neutral casual hoodie',
+        'streetwear': 'stylish urban streetwear jacket with clean layered tee',
+        'formal': 'tailored smart blazer over a crisp shirt',
+        'sporty': 'sleek athletic zip-up jacket',
+        'cyberpunk': 'futuristic neon-accented techwear jacket',
+    }
+    pose_map = {
+        'wave_hi': 'friendly upper-body portrait waving one hand warmly toward the camera with a bright smile',
+        'smile': 'friendly upper-body portrait with a warm confident smile',
+        'cool': 'friendly upper-body portrait with a subtle confident smirk and relaxed head tilt',
+    }
+    style_desc = style_map.get((style or 'casual').lower(), style_map['casual'])
+    pose_desc = pose_map.get((expression or 'wave_hi').lower(), pose_map['wave_hi'])
+    backdrop_desc = (backdrop or 'NOVA Purple gradient').strip()
+    return (
+        "Create a polished 3D stylized avatar portrait of the person in the reference photo, "
+        "in the style of Instagram and Meta 3D avatars (Pixar-like smooth 3D sculpt, expressive glossy eyes, "
+        "soft studio rim lighting, clean subsurface skin shading). "
+        "Preserve their exact facial structure, skin tone, hairstyle, facial hair, and glasses if worn. "
+        f"Pose: {pose_desc}. Outfit: {style_desc}. "
+        f"Background: clean solid/soft-gradient {backdrop_desc}. "
+        "Centered composition, 1:1 square, no text, no watermarks."
+    )
+
+
+def generate_3d_avatar_image(
+    photo_bytes: bytes,
+    photo_mime: str,
+    style: str = 'casual',
+    backdrop: str = 'NOVA Purple',
+    expression: str = 'wave_hi',
+) -> tuple[bytes, str, str]:
+    """
+    Generates an Instagram/Meta-style 3D avatar PNG from a reference selfie/photo.
+    Returns (image_bytes, mime_type, provider_name).
+    """
+    import base64
+    import os
+    import requests
+
+    prompt = _build_3d_avatar_prompt(style, backdrop, expression)
+    gemini_key = (os.getenv('GEMINI_API_KEY') or '').strip()
+    openai_key = (os.getenv('OPENAI_API_KEY') or '').strip()
+
+    if gemini_key:
+        model = os.getenv('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image')
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {
+                            "inlineData": {
+                                "mimeType": photo_mime or "image/jpeg",
+                                "data": base64.b64encode(photo_bytes).decode('ascii'),
+                            }
+                        },
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+            },
+        }
+        resp = requests.post(url, json=payload, timeout=45)
+        if not resp.ok:
+            raise RuntimeError(f"Gemini image API error ({resp.status_code})")
+        data = resp.json()
+        candidates = data.get('candidates') or []
+        for cand in candidates:
+            parts = (cand.get('content') or {}).get('parts') or []
+            for part in parts:
+                inline = part.get('inlineData') or part.get('inline_data')
+                if inline and inline.get('data'):
+                    raw = base64.b64decode(inline['data'])
+                    mime = inline.get('mimeType') or inline.get('mime_type') or 'image/png'
+                    return raw, mime, 'gemini'
+        raise RuntimeError("Gemini did not return an image.")
+
+    if openai_key:
+        resp = requests.post(
+            "https://api.openai.com/v1/images/edits",
+            headers={"Authorization": f"Bearer {openai_key}"},
+            data={
+                "model": "gpt-image-1",
+                "prompt": prompt,
+                "size": "1024x1024",
+            },
+            files={"image": ("reference.jpg", photo_bytes, photo_mime or "image/jpeg")},
+            timeout=60,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"OpenAI image API error ({resp.status_code})")
+        data = resp.json()
+        items = data.get('data') or []
+        if items and items[0].get('b64_json'):
+            return base64.b64decode(items[0]['b64_json']), 'image/png', 'openai'
+        raise RuntimeError("OpenAI did not return an image.")
+
+    raise LookupError("ai_provider_unconfigured")
+
+
+class Generate3DAvatarView(views.APIView):
+    """
+    POST /api/accounts/avatar/generate/
+    Generates an Instagram/Meta-style 3D avatar preview from an uploaded selfie
+    or the user's current profile picture.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        import base64
+        from datetime import datetime, timezone as dt_timezone
+        from django.core.cache import cache
+        from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+
+        day_key = datetime.now(dt_timezone.utc).strftime('%Y-%m-%d')
+        rate_key = f"avatar_gen:{request.user.id}:{day_key}"
+
+        try:
+            used_today = int(cache.get(rate_key) or 0)
+        except Exception:
+            used_today = _AVATAR_GEN_FALLBACK_COUNTS.get(rate_key, 0)
+
+        if used_today >= _AVATAR_GEN_DAILY_LIMIT:
+            return Response(
+                {
+                    'error': f'Daily limit of {_AVATAR_GEN_DAILY_LIMIT} AI 3D avatar generations reached. Try again tomorrow or use the 3D Customizer.',
+                    'remaining_today': 0,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        photo_file = request.FILES.get('photo')
+        photo_bytes = None
+        photo_mime = 'image/jpeg'
+
+        if photo_file:
+            if getattr(photo_file, 'size', 0) > 5 * 1024 * 1024:
+                return Response({'error': 'Reference photo must be 5 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
+            photo_mime = (getattr(photo_file, 'content_type', '') or 'image/jpeg').lower()
+            if photo_mime not in ('image/jpeg', 'image/jpg', 'image/png', 'image/webp'):
+                return Response({'error': 'Reference photo must be JPG, PNG, or WebP.'}, status=status.HTTP_400_BAD_REQUEST)
+            if photo_mime == 'image/jpg':
+                photo_mime = 'image/jpeg'
+            photo_bytes = photo_file.read()
+        elif request.user.avatar:
+            try:
+                with request.user.avatar.open('rb') as f:
+                    photo_bytes = f.read()
+                name_lower = (request.user.avatar.name or '').lower()
+                if name_lower.endswith('.png'):
+                    photo_mime = 'image/png'
+                elif name_lower.endswith('.webp'):
+                    photo_mime = 'image/webp'
+            except Exception:
+                photo_bytes = None
+
+        if not photo_bytes:
+            return Response(
+                {'error': 'Please upload or capture a photo, or set a profile picture first.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        style = str(request.data.get('style') or 'casual')
+        backdrop = str(request.data.get('backdrop') or 'NOVA Purple')
+        expression = str(request.data.get('expression') or 'wave_hi')
+
+        try:
+            img_bytes, img_mime, provider = generate_3d_avatar_image(
+                photo_bytes=photo_bytes,
+                photo_mime=photo_mime,
+                style=style,
+                backdrop=backdrop,
+                expression=expression,
+            )
+        except LookupError:
+            return Response(
+                {
+                    'error': 'AI 3D Avatar generation is not configured on this server (missing GEMINI_API_KEY or OPENAI_API_KEY). Use the 3D Customizer tab instead.',
+                    'code': 'ai_provider_unconfigured',
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except Exception as exc:
+            return Response(
+                {'error': f'Could not generate 3D avatar right now: {exc}'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        new_count = used_today + 1
+        try:
+            cache.set(rate_key, new_count, timeout=86400)
+        except Exception:
+            _AVATAR_GEN_FALLBACK_COUNTS[rate_key] = new_count
+
+        b64 = base64.b64encode(img_bytes).decode('ascii')
+        return Response(
+            {
+                'image_data_url': f'data:{img_mime};base64,{b64}',
+                'provider': provider,
+                'remaining_today': max(0, _AVATAR_GEN_DAILY_LIMIT - new_count),
+            },
+            status=status.HTTP_200_OK,
+        )
