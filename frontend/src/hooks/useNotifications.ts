@@ -53,17 +53,39 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
       tabId = `${Date.now()}`;
     }
 
+    let stopped = false;
     const sendHeartbeat = () => {
+      if (stopped) return;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         try {
           wsRef.current.send(JSON.stringify({ action: 'heartbeat' }));
         } catch {}
       }
-      api.post('/api/messaging/presence/heartbeat/', { tab_id: tabId }).catch(() => {});
+      api.post('/api/messaging/presence/heartbeat/', { tab_id: tabId }).catch((err: any) => {
+        const st = err?.response?.status;
+        if (st === 401 || st === 403 || st === 405) {
+          stopped = true;
+        }
+      });
     };
 
     const sendDisconnect = () => {
-      api.post('/api/messaging/presence/disconnect/', { tab_id: tabId }).catch(() => {});
+      try {
+        const csrfMatch = document.cookie.match(/csrftoken=([^;]+)/);
+        const csrf = csrfMatch ? csrfMatch[1] : '';
+        fetch('/api/messaging/presence/disconnect/', {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrf ? { 'X-CSRFToken': csrf } : {}),
+          },
+          body: JSON.stringify({ tab_id: tabId }),
+        }).catch(() => {});
+      } catch {
+        api.post('/api/messaging/presence/disconnect/', { tab_id: tabId }).catch(() => {});
+      }
     };
 
     sendHeartbeat();
