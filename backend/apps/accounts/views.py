@@ -249,7 +249,7 @@ class LoginView(views.APIView):
         profile_data = UserProfileSerializer(user, context={'request': request}).data
         res = dict(profile_data)
         res['user'] = profile_data
-        res['is_new_user'] = is_new_user
+        res['is_new_user'] = False
         return Response(res, status=status.HTTP_200_OK)
 
 
@@ -279,14 +279,13 @@ class FirebaseAuthView(views.APIView):
                 username = f"{base_username[:15]}_{counter}"
                 counter += 1
 
-            user = User.objects.create(
+            user = User.objects.create_user(
                 username=username,
                 email=email,
+                password=None,
                 display_name=display_name or username.capitalize(),
                 is_active=True,
             )
-            user.set_unusable_password()
-            user.save()
 
         login(request, user)
         sync_mongo_user(user, is_online=True)
@@ -294,7 +293,7 @@ class FirebaseAuthView(views.APIView):
         profile_data = UserProfileSerializer(user, context={'request': request}).data
         res = dict(profile_data)
         res['user'] = profile_data
-        res['is_new_user'] = is_new_user
+        res['is_new_user'] = False
         return Response(res, status=status.HTTP_200_OK)
 
 
