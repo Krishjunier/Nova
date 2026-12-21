@@ -21,6 +21,8 @@ services:
         value: https://nova-omega-sepia.vercel.app
       - key: DATABASE_URL
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
