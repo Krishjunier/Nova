@@ -15,11 +15,13 @@ import {
   MapPin,
   Link as LinkIcon,
   AtSign,
+  Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/store/auth';
 import { api } from '@/lib/api';
 import { UserAvatar } from '@/components/user/UserAvatar';
+import { AvatarCreatorModal } from '@/components/user/AvatarCreatorModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -239,6 +241,7 @@ export default function EditProfilePage() {
   const [removeBanner, setRemoveBanner] = useState(false);
 
   const [cropTarget, setCropTarget] = useState<CropTarget | null>(null);
+  const [avatarCreatorOpen, setAvatarCreatorOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -477,7 +480,7 @@ export default function EditProfilePage() {
         </div>
 
         {/* Profile Photo (112x112 overlapping bottom-left of cover, camera at bottom-right) */}
-        <div className="px-4 pb-4">
+        <div className="px-4 pb-4 flex items-end justify-between gap-3 flex-wrap">
           <div className="relative w-28 h-28 -mt-14">
             <div className="w-28 h-28 rounded-full ring-4 ring-background overflow-hidden bg-card">
               <UserAvatar
@@ -503,7 +506,29 @@ export default function EditProfilePage() {
               onChange={(e) => handleFileSelect(e, 'avatar')}
             />
           </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setAvatarCreatorOpen(true)}
+            className="rounded-full h-8 px-3.5 text-xs font-semibold gap-1.5 border-primary/40 hover:bg-primary/10 text-primary"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Create Avatar</span>
+          </Button>
         </div>
+
+        <AvatarCreatorModal
+          open={avatarCreatorOpen}
+          onOpenChange={setAvatarCreatorOpen}
+          onSave={(file, previewUrl) => {
+            setAvatarFile(file);
+            setAvatarPreview(previewUrl);
+            setRemoveAvatar(false);
+            toast.success('Custom avatar ready — click Save to apply!');
+          }}
+        />
 
         {/* Form Fields */}
         <div className="px-4 space-y-5 max-w-2xl">

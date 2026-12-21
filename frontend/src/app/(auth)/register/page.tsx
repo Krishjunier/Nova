@@ -11,6 +11,7 @@ import {
   ImagePlus,
   Loader2,
   MailCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -19,6 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 import { NexusLogo } from '@/components/common/NexusLogo';
+import { AvatarCreatorModal } from '@/components/user/AvatarCreatorModal';
 import { api } from '@/lib/api';
 import { registerUser } from '@/lib/auth';
 import { SUPPORTED_LANGUAGES, useI18n } from '@/lib/i18n';
@@ -82,6 +84,7 @@ export default function RegisterPage() {
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
+  const [avatarCreatorOpen, setAvatarCreatorOpen] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
@@ -759,9 +762,28 @@ export default function RegisterPage() {
                 className="hidden"
                 onChange={(e) => handleImagePick(e, 'avatar')}
               />
-              <span className="text-[11px] text-muted-foreground">@{user?.username || username}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAvatarCreatorOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-primary/15 text-primary hover:bg-primary/25 transition-colors"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Create Avatar</span>
+                </button>
+                <span className="text-[11px] text-muted-foreground">@{user?.username || username}</span>
+              </div>
             </div>
           </div>
+
+          <AvatarCreatorModal
+            open={avatarCreatorOpen}
+            onOpenChange={setAvatarCreatorOpen}
+            onSave={(file, previewUrl) => {
+              setAvatarFile(file);
+              setAvatarPreview(previewUrl);
+            }}
+          />
 
           <div className="grid grid-cols-2 gap-2">
             <Input
