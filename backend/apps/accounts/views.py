@@ -616,40 +616,58 @@ def generate_3d_avatar_image(
     openai_key = (os.getenv('OPENAI_API_KEY') or '').strip()
 
     if gemini_key:
-        model = os.getenv('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image')
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
-        payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": prompt},
-                        {
-                            "inlineData": {
-                                "mimeType": photo_mime or "image/jpeg",
-                                "data": base64.b64encode(photo_bytes).decode('ascii'),
-                            }
-                        },
-                    ]
-                }
-            ],
-            "generationConfig": {
-                "responseModalities": ["IMAGE"],
-            },
-        }
-        resp = requests.post(url, json=payload, timeout=45)
-        if not resp.ok:
-            raise RuntimeError(f"Gemini image API error ({resp.status_code})")
-        data = resp.json()
-        candidates = data.get('candidates') or []
-        for cand in candidates:
-            parts = (cand.get('content') or {}).get('parts') or []
-            for part in parts:
-                inline = part.get('inlineData') or part.get('inline_data')
-                if inline and inline.get('data'):
-                    raw = base64.b64decode(inline['data'])
-                    mime = inline.get('mimeType') or inline.get('mime_type') or 'image/png'
-                    return raw, mime, 'gemini'
-        raise RuntimeError("Gemini did not return an image.")
+        models_to_try = [
+            os.getenv('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image'),
+            'gemini-2.0-flash-exp-image-generation',
+        ]
+        last_err = None
+        for model in dict.fromkeys(models_to_try):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+            payload = {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": prompt},
+                            {
+                                "inlineData": {
+                                    "mimeType": photo_mime or "image/jpeg",
+                                    "data": base64.b64encode(photo_bytes).decode('ascii'),
+                                }
+                            },
+                        ]
+                    }
+                ],
+                "generationConfig": {
+                    "responseModalities": ["IMAGE"],
+                },
+            }
+            resp = requests.post(url, json=payload, timeout=45)
+            if not resp.ok:
+                err_msg = f"Gemini image API error ({resp.status_code})"
+                try:
+                    detail = resp.json().get('error', {}).get('message')
+                    if detail:
+                        err_msg = f"Gemini ({resp.status_code}): {detail[:180]}"
+                except Exception:
+                    pass
+                if resp.status_code == 429:
+                    last_err = PermissionError(err_msg)
+                    continue
+                last_err = RuntimeError(err_msg)
+                continue
+            data = resp.json()
+            candidates = data.get('candidates') or []
+            for cand in candidates:
+                parts = (cand.get('content') or {}).get('parts') or []
+                for part in parts:
+                    inline = part.get('inlineData') or part.get('inline_data')
+                    if inline and inline.get('data'):
+                        raw = base64.b64decode(inline['data'])
+                        mime = inline.get('mimeType') or inline.get('mime_type') or 'image/png'
+                        return raw, mime, 'gemini'
+            last_err = RuntimeError("Gemini did not return an image.")
+        if last_err:
+            raise last_err
 
     if openai_key:
         resp = requests.post(
@@ -755,6 +773,14 @@ class Generate3DAvatarView(views.APIView):
                     'code': 'ai_provider_unconfigured',
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except PermissionError as exc:
+            return Response(
+                {
+                    'error': f'{exc} — Enable billing on your Gemini API key or use the 3D Customizer tab.',
+                    'code': 'ai_quota_exceeded',
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
         except Exception as exc:
             return Response(
