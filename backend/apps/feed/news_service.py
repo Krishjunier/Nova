@@ -1110,7 +1110,10 @@ def query_global_news(
         f"nexus_ai_pulse:v{cache_ver}:{category}:{country}:{region}:{language}:"
         f"{label}:{int(breaking)}:{int(trending)}:{hashtag}:{q}:{cursor}:{limit}"
     )
-    cached = cache.get(cache_key)
+    try:
+        cached = cache.get(cache_key)
+    except Exception:
+        cached = None
     page_items = None
     if cached is None:
         qs = GlobalNewsArticle.objects.all()
@@ -1171,9 +1174,12 @@ def query_global_news(
 
         is_unfiltered_global_first_page = (
             not decoded
-            and tab == "global"
-            and (not category or category == "all")
+            and not breaking
+            and not trending
+            and (not category or category.lower() == "all")
             and not country
+            and not region
+            and not language
             and not hashtag
             and not label
             and not q
@@ -1222,7 +1228,10 @@ def query_global_news(
                 "has_next": has_next,
             },
         }
-        cache.set(cache_key, cached, timeout=COMMON_FEED_CACHE_TTL)
+        try:
+            cache.set(cache_key, cached, timeout=COMMON_FEED_CACHE_TTL)
+        except Exception:
+            pass
 
     results = [dict(item) for item in cached["results"]]
 
@@ -1232,7 +1241,10 @@ def query_global_news(
             art_ids = [item["id"] for item in results]
             art_map = {str(a.id): a for a in GlobalNewsArticle.objects.filter(id__in=art_ids)}
             page_items = [art_map[item["id"]] for item in results if item["id"] in art_map]
-        tr_map = get_or_create_translations(page_items, target_lang, allow_remote=True, max_remote_batch=1)
+        try:
+            tr_map = get_or_create_translations(page_items, target_lang, allow_remote=True, max_remote_batch=1)
+        except Exception:
+            tr_map = {}
         pending_ids = [
             item["id"] for item in results
             if item["original_language"].lower() != target_lang and item["id"] not in tr_map

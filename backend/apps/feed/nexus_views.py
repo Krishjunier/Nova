@@ -52,25 +52,50 @@ class NexusNewsFeedView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        if GlobalNewsArticle.objects.count() == 0:
-            ingest_global_news()
+        import logging
+        logger = logging.getLogger(__name__)
+        try:
+            if GlobalNewsArticle.objects.count() == 0:
+                ingest_global_news()
+        except Exception as exc:
+            logger.warning("Global news fallback ingestion failed: %s", exc)
 
-        data = query_global_news(
-            category=request.query_params.get("category", ""),
-            country=request.query_params.get("country", ""),
-            region=request.query_params.get("region", ""),
-            language=request.query_params.get("language", ""),
-            label=request.query_params.get("label", ""),
-            breaking=request.query_params.get("breaking", "").lower() in ("1", "true", "yes"),
-            trending=request.query_params.get("trending", "").lower() in ("1", "true", "yes"),
-            hashtag=request.query_params.get("hashtag", ""),
-            q=request.query_params.get("q", ""),
-            cursor=request.query_params.get("cursor", ""),
-            limit=int(request.query_params.get("limit", 20) or 20),
-            lang=request.query_params.get("lang", ""),
-            user=request.user,
-        )
-        return Response(data, status=status.HTTP_200_OK)
+        tab = (request.query_params.get("tab") or "").strip().lower()
+        breaking = request.query_params.get("breaking", "").lower() in ("1", "true", "yes") or tab == "breaking"
+        trending = request.query_params.get("trending", "").lower() in ("1", "true", "yes") or tab == "trending"
+        try:
+            limit = int(request.query_params.get("limit", 20) or 20)
+        except (TypeError, ValueError):
+            limit = 20
+
+        try:
+            data = query_global_news(
+                category=request.query_params.get("category", ""),
+                country=request.query_params.get("country", ""),
+                region=request.query_params.get("region", ""),
+                language=request.query_params.get("language", ""),
+                label=request.query_params.get("label", ""),
+                breaking=breaking,
+                trending=trending,
+                hashtag=request.query_params.get("hashtag", ""),
+                q=request.query_params.get("q", ""),
+                cursor=request.query_params.get("cursor", ""),
+                limit=limit,
+                lang=request.query_params.get("lang", ""),
+                user=request.user,
+            )
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.exception("NexusNewsFeedView failed: %s", exc)
+            return Response(
+                {
+                    "results": [],
+                    "pagination": {"limit": max(1, min(limit, 50)), "next_cursor": None, "has_next": False},
+                    "display_language": (request.query_params.get("lang") or "en").strip().lower(),
+                    "error": "News feed temporarily unavailable.",
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
 
 class NexusNewsIngestView(APIView):
