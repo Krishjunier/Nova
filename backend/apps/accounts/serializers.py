@@ -173,6 +173,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     password_confirm = serializers.CharField(write_only=True)
+    date_of_birth = serializers.DateField(required=False, allow_null=True)
     preferred_language = serializers.ChoiceField(
         choices=[('en', 'English'), ('ta', 'Tamil'), ('ru', 'Russian'), ('hi', 'Hindi'), ('ar', 'Arabic'), ('ml', 'Malayalam')],
         required=False,
@@ -181,7 +182,19 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['username', 'email', 'display_name', 'password', 'password_confirm', 'preferred_language']
+        fields = [
+            'username', 'email', 'display_name', 'date_of_birth',
+            'password', 'password_confirm', 'preferred_language'
+        ]
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'copy'):
+            mutable = data.copy()
+        else:
+            mutable = dict(data)
+        if mutable.get('date_of_birth') == '':
+            mutable['date_of_birth'] = None
+        return super().to_internal_value(mutable)
 
     def validate(self, attrs):
         if attrs['password'] != attrs['password_confirm']:
@@ -191,12 +204,14 @@ class RegisterSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data.pop('password_confirm')
         preferred_language = validated_data.pop('preferred_language', 'en') or 'en'
+        date_of_birth = validated_data.pop('date_of_birth', None)
         user = User.objects.create_user(
             username=validated_data['username'].lower().strip(),
             email=validated_data['email'].lower().strip(),
             password=validated_data['password'],
             display_name=validated_data.get('display_name', '').strip() or validated_data['username'].strip(),
             preferred_language=preferred_language,
+            date_of_birth=date_of_birth,
         )
         return user
 

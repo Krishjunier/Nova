@@ -7,7 +7,7 @@ from rest_framework import generics, status, views, permissions
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.response import Response
 
-from .models import User, Follow, FollowRequest, Block, Mute
+from .models import User, Follow, FollowRequest, Block, Mute, EmailVerificationOTP
 from .serializers import (
     RegisterSerializer, LoginSerializer, UserProfileSerializer,
     UserSummarySerializer, PasswordChangeSerializer, FollowSerializer,
@@ -58,15 +58,176 @@ class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
 
     def post(self, request, *args, **kwargs):
+        verification_token = request.data.get('verification_token')
+        email = (request.data.get('email') or '').strip().lower()
+        if verification_token:
+            otp_ok = EmailVerificationOTP.objects.filter(
+                email__iexact=email,
+                verification_token=verification_token,
+                verified=True,
+            ).exists()
+            if not otp_ok:
+                return Response(
+                    {'error': 'Email verification has expired or is invalid. Please verify your email again.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        if verification_token:
+            EmailVerificationOTP.objects.filter(email__iexact=email).delete()
         login(request, user)
         sync_mongo_user(user, is_online=True)
         profile_data = UserProfileSerializer(user, context={'request': request}).data
         res = dict(profile_data)
         res['user'] = profile_data
         return Response(res, status=status.HTTP_201_CREATED)
+
+
+class SendRegistrationOTPView(views.APIView):
+    authentication_classes = [CsrfExemptSessionAuthentication]
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        import random
+        from datetime import timedelta
+        from django.utils import timezone
+        from django.core.validators import validate_email
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.contrib.auth.hashers import make_password
+        from django.core.mail import send_mail
+
+        email = (request.data.get('email') or '').strip().lower()
+        if not email:
+            return Response({'error': 'Email address is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_email(email)
+        except DjangoValidationError:
+            return Response({'error': 'Please enter a valid email address.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if User.objects.filter(email__iexact=email).exists():
+            return Response({'error': 'An account with this email already exists.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        now = timezone.now()
+        recent = EmailVerificationOTP.objects.filter(email__iexact=email).order_by('-created_at').first()
+        if recent and (now - recent.created_at).total_seconds() < 30:
+            wait = int(30 - (now - recent.created_at).total_seconds())
+            return Response(
+                {'error': f'Please wait {max(1, wait)}s before requesting another code.', 'retry_after': max(1, wait)},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        code = f"{random.randint(0, 999999):06d}"
+        EmailVerificationOTP.objects.create(
+            email=email,
+            code_hash=make_password(code),
+            expires_at=now + timedelta(minutes=10),
+        )
+
+        smtp_configured = bool(getattr(settings, 'EMAIL_HOST', ''))
+        email_sent = False
+        if smtp_configured:
+            try:
+                send_mail(
+                    subject='Your NOVA verification code',
+                    message=f'Your NOVA verification code is: {code}\n\nThis code expires in 10 minutes.',
+                    from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@nova.app'),
+                    recipient_list=[email],
+                    fail_silently=False,
+                )
+                email_sent = True
+            except Exception:
+                email_sent = False
+
+        payload = {
+            'detail': 'Verification code sent to your email.' if email_sent else 'Verification code generated.',
+            'email_sent': email_sent,
+            'expires_in_seconds': 600,
+        }
+        if not email_sent:
+            payload['preview_otp'] = code
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class VerifyRegistrationOTPView(views.APIView):
+    authentication_classes = [CsrfExemptSessionAuthentication]
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        from django.utils import timezone
+        from django.contrib.auth.hashers import check_password
+
+        email = (request.data.get('email') or '').strip().lower()
+        otp = (request.data.get('otp') or '').strip()
+        if not email or not otp:
+            return Response({'error': 'Email and verification code are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        record = EmailVerificationOTP.objects.filter(email__iexact=email).order_by('-created_at').first()
+        if not record:
+            return Response({'error': 'No verification code found. Please request a new one.'}, status=status.HTTP_400_BAD_REQUEST)
+        if record.expires_at <= timezone.now():
+            return Response({'error': 'Verification code has expired. Please request a new one.'}, status=status.HTTP_400_BAD_REQUEST)
+        if record.attempts >= 5:
+            return Response({'error': 'Too many failed attempts. Please request a new verification code.'}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+        if not check_password(otp, record.code_hash):
+            record.attempts += 1
+            record.save(update_fields=['attempts'])
+            remaining = max(0, 5 - record.attempts)
+            return Response(
+                {'error': f'Invalid verification code. {remaining} attempt(s) remaining.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        record.verified = True
+        record.save(update_fields=['verified'])
+        return Response(
+            {
+                'verified': True,
+                'verification_token': str(record.verification_token),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class UsernameAvailabilityView(views.APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        import re
+        import random
+
+        raw_username = (request.query_params.get('username') or '').strip().lower()
+        display_name = (request.query_params.get('display_name') or '').strip()
+
+        available = False
+        valid = bool(re.match(r'^[a-zA-Z0-9_]{3,30}$', raw_username))
+        if valid:
+            available = not User.objects.filter(username__iexact=raw_username).exists()
+
+        seed = re.sub(r'[^a-z0-9_]', '', (raw_username or display_name.lower().replace(' ', '_')))
+        seed = (seed or 'nova_user')[:18]
+        suggestions = []
+        candidates = [
+            seed if len(seed) >= 3 else f"{seed}_nova",
+            f"{seed}_{random.randint(10, 99)}",
+            f"{seed}_official",
+            f"real_{seed}"[:24],
+            f"{seed}_{random.randint(100, 999)}",
+        ]
+        for cand in candidates:
+            if len(cand) >= 3 and cand not in suggestions and not User.objects.filter(username__iexact=cand).exists():
+                suggestions.append(cand)
+            if len(suggestions) >= 4:
+                break
+
+        return Response({
+            'username': raw_username,
+            'valid': valid,
+            'available': available,
+            'suggestions': suggestions,
+        })
 
 
 class LoginView(views.APIView):
