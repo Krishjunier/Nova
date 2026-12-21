@@ -8,12 +8,9 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Globe,
   ImagePlus,
   Loader2,
   MailCheck,
-  Sparkles,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,7 +25,7 @@ import { SUPPORTED_LANGUAGES, useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/store/auth';
 import { getSafeNextUrl } from '@/store/authPrompt';
 
-const TOTAL_STEPS = 8;
+const TOTAL_FORM_STEPS = 5;
 
 const INTEREST_TOPICS = [
   'Technology',
@@ -37,51 +34,48 @@ const INTEREST_TOPICS = [
   'Sports',
   'Entertainment',
   'Gaming',
-  'Business & Finance',
-  'Science & Space',
-  'Environment',
-  'Music',
+  'Business',
+  'Science',
 ];
 
 export default function RegisterPage() {
   const { setUser, user } = useAuthStore();
   const { dir, setAppLanguage } = useI18n();
 
-  const [step, setStep] = useState(1);
+  // 0 = Welcome screen (no step counter); 1..5 = 5-step registration flow
+  const [step, setStep] = useState(0);
   const [nextUrl, setNextUrl] = useState('/home');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Step 2: Basic Info
+  // Step 1: Basic Info
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
 
-  // Step 3: OTP Verification
+  // Step 2: Email Verification
   const [otp, setOtp] = useState('');
   const [verificationToken, setVerificationToken] = useState('');
   const [previewOtp, setPreviewOtp] = useState<string | null>(null);
   const [emailSent, setEmailSent] = useState(true);
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  // Step 4: Password
+  // Step 3: Password
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Step 5: Username
+  // Step 4: Username
   const [username, setUsername] = useState('');
   const [usernameValid, setUsernameValid] = useState(false);
   const [usernameAvailable, setUsernameAvailable] = useState<boolean | null>(null);
   const [usernameChecking, setUsernameChecking] = useState(false);
   const [usernameSuggestions, setUsernameSuggestions] = useState<string[]>([]);
 
-  // Step 6: Personalization
+  // Step 5: Optional Personalization & Profile Setup
   const [preferredLanguage, setPreferredLanguage] = useState('en');
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
-
-  // Step 7: Profile Setup
   const [bio, setBio] = useState('');
   const [location, setLocation] = useState('');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
@@ -106,9 +100,9 @@ export default function RegisterPage() {
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
-  // Seed username suggestion when entering step 5
+  // Seed username suggestion when entering Step 4
   useEffect(() => {
-    if (step !== 5) return;
+    if (step !== 4) return;
     const seed = displayName
       .toLowerCase()
       .replace(/[^a-z0-9_]/g, '_')
@@ -123,9 +117,9 @@ export default function RegisterPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
-  // Live username availability check
+  // Live username availability check on Step 4
   useEffect(() => {
-    if (step !== 5) return;
+    if (step !== 4) return;
     const clean = username.trim().toLowerCase();
     const timer = setTimeout(async () => {
       setUsernameChecking(true);
@@ -164,7 +158,7 @@ export default function RegisterPage() {
     }
   };
 
-  const handleStep2Next = async (e: React.FormEvent) => {
+  const handleStep1Next = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!displayName.trim()) {
       setError('Please enter your name.');
@@ -182,10 +176,10 @@ export default function RegisterPage() {
       }
     }
     const ok = await sendOtpCode();
-    if (ok) setStep(3);
+    if (ok) setStep(2);
   };
 
-  const handleStep3Verify = async (e: React.FormEvent) => {
+  const handleStep2Verify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!otp.trim() || otp.trim().length < 6) {
       setError('Please enter the 6-digit verification code.');
@@ -200,7 +194,7 @@ export default function RegisterPage() {
       });
       if (res.data?.verified && res.data?.verification_token) {
         setVerificationToken(res.data.verification_token);
-        setStep(4);
+        setStep(3);
       } else {
         setError('Verification failed. Please try again.');
       }
@@ -211,7 +205,7 @@ export default function RegisterPage() {
     }
   };
 
-  const handleStep4Next = (e: React.FormEvent) => {
+  const handleStep3Next = (e: React.FormEvent) => {
     e.preventDefault();
     if (password.length < 8) {
       setError('Password must be at least 8 characters.');
@@ -222,10 +216,10 @@ export default function RegisterPage() {
       return;
     }
     setError('');
-    setStep(5);
+    setStep(4);
   };
 
-  const handleStep5CreateAccount = async (e: React.FormEvent) => {
+  const handleStep4CreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUsername = username.trim().toLowerCase();
     if (!/^[a-zA-Z0-9_]{3,30}$/.test(cleanUsername)) {
@@ -251,7 +245,7 @@ export default function RegisterPage() {
         verification_token: verificationToken || undefined,
       });
       setUser(createdUser);
-      setStep(6);
+      setStep(5);
     } catch (err: any) {
       const data = err?.response?.data;
       if (data?.error) {
@@ -265,22 +259,6 @@ export default function RegisterPage() {
       }
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const handleStep6Save = async () => {
-    setIsLoading(true);
-    setError('');
-    try {
-      await setAppLanguage(preferredLanguage);
-      if (typeof window !== 'undefined' && selectedInterests.length > 0) {
-        try {
-          localStorage.setItem('nova_interests', JSON.stringify(selectedInterests));
-        } catch {}
-      }
-    } finally {
-      setIsLoading(false);
-      setStep(7);
     }
   };
 
@@ -310,32 +288,32 @@ export default function RegisterPage() {
     }
   };
 
-  const handleStep7Save = async () => {
-    if (!user?.username) {
-      setStep(8);
-      return;
-    }
-    if (!bio.trim() && !location.trim() && !avatarFile && !bannerFile) {
-      setStep(8);
-      return;
-    }
+  const handleStep5Finish = async () => {
     setIsLoading(true);
     setError('');
     try {
-      const formData = new FormData();
-      if (bio.trim()) formData.append('bio', bio.trim());
-      if (location.trim()) formData.append('location', location.trim());
-      if (avatarFile) formData.append('avatar', avatarFile);
-      if (bannerFile) formData.append('banner_image', bannerFile);
+      await setAppLanguage(preferredLanguage);
+      if (typeof window !== 'undefined' && selectedInterests.length > 0) {
+        try {
+          localStorage.setItem('nova_interests', JSON.stringify(selectedInterests));
+        } catch {}
+      }
 
-      const res = await api.patch(`/api/accounts/profile/${user.username}/`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      setUser(res.data);
-      setStep(8);
+      if (user?.username && (bio.trim() || location.trim() || avatarFile || bannerFile)) {
+        const formData = new FormData();
+        if (bio.trim()) formData.append('bio', bio.trim());
+        if (location.trim()) formData.append('location', location.trim());
+        if (avatarFile) formData.append('avatar', avatarFile);
+        if (bannerFile) formData.append('banner_image', bannerFile);
+
+        const res = await api.patch(`/api/accounts/profile/${user.username}/`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        setUser(res.data);
+      }
+      window.location.href = nextUrl;
     } catch (err: any) {
       setError(err?.response?.data?.error || err?.message || 'Could not save profile customizations.');
-    } finally {
       setIsLoading(false);
     }
   };
@@ -349,49 +327,63 @@ export default function RegisterPage() {
     return score;
   })();
 
-  const canGoBack = step > 1 && step < 6;
+  const canGoBack = step >= 1 && step <= 4;
 
   return (
-    <div dir={dir} className="space-y-5">
-      {/* Top Wizard Header */}
-      <div className="flex items-center justify-between">
-        <div className="w-8">
-          {canGoBack && (
+    <div dir={dir} className="space-y-4">
+      {/* Compact Header: Welcome screen has NO step counter or progress bar */}
+      {step === 0 ? (
+        <div className="flex items-center justify-between">
+          <NexusLogo size={28} />
+          <Link
+            href="/home"
+            className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={() => {
                 setError('');
-                setStep((s) => Math.max(1, s - 1));
+                setStep((s) => Math.max(0, s - 1));
               }}
-              className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors"
+              disabled={!canGoBack}
+              className={`p-1.5 rounded-full transition-colors ${
+                canGoBack
+                  ? 'hover:bg-secondary text-muted-foreground hover:text-foreground'
+                  : 'opacity-0 pointer-events-none'
+              }`}
               aria-label="Back"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-          )}
-        </div>
-        <div className="flex flex-col items-center gap-1">
-          <NexusLogo size={26} />
-          <span className="text-[11px] font-medium text-muted-foreground">
-            Step {step} of {TOTAL_STEPS}
-          </span>
-        </div>
-        <Link
-          href="/home"
-          className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors"
-          aria-label="Close registration"
-        >
-          <X className="w-4 h-4" />
-        </Link>
-      </div>
 
-      {/* Progress Bar */}
-      <div className="h-1 w-full bg-secondary rounded-full overflow-hidden">
-        <div
-          className="h-full bg-primary transition-all duration-300 rounded-full"
-          style={{ width: `${(step / TOTAL_STEPS) * 100}%` }}
-        />
-      </div>
+            <span className="text-xs font-semibold text-muted-foreground">
+              Step {step} of {TOTAL_FORM_STEPS}
+            </span>
+
+            <Link
+              href="/home"
+              className="p-1.5 rounded-full hover:bg-secondary text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </Link>
+          </div>
+
+          <div className="h-1 w-full bg-secondary rounded-full overflow-hidden">
+            <div
+              className="h-full bg-primary transition-all duration-300 rounded-full"
+              style={{ width: `${(step / TOTAL_FORM_STEPS) * 100}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 text-xs rounded-xl bg-destructive/10 text-destructive border border-destructive/20 font-medium">
@@ -399,15 +391,15 @@ export default function RegisterPage() {
         </div>
       )}
 
-      {/* STEP 1: Welcome */}
-      {step === 1 && (
-        <div className="space-y-5 py-1">
-          <div className="text-center space-y-1.5">
+      {/* WELCOME SCREEN (Step 0 — No step counter) */}
+      {step === 0 && (
+        <div className="space-y-5 pt-1">
+          <div className="space-y-1.5">
             <h1 className="text-2xl font-extrabold tracking-tight text-foreground">
-              Happening now on NOVA
+              Join the conversation.
             </h1>
-            <p className="text-xs text-muted-foreground">
-              Join the conversation today. Create your account in just a few steps.
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Connect with people, share your thoughts, and discover what’s happening around you.
             </p>
           </div>
 
@@ -416,11 +408,12 @@ export default function RegisterPage() {
               label="Continue with Google"
               nextUrl={nextUrl}
               onError={(msg) => setError(msg)}
+              className="h-11 py-0"
             />
 
             <div className="relative flex items-center justify-center">
               <div className="border-t border-border/80 w-full" />
-              <span className="bg-background px-3 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold shrink-0">
+              <span className="bg-card px-3 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold shrink-0">
                 or
               </span>
               <div className="border-t border-border/80 w-full" />
@@ -430,35 +423,33 @@ export default function RegisterPage() {
               type="button"
               onClick={() => {
                 setError('');
-                setStep(2);
+                setStep(1);
               }}
-              className="w-full py-5 rounded-xl font-bold text-sm shadow-md shadow-primary/20"
+              className="w-full h-11 rounded-xl font-semibold text-sm shadow-md shadow-primary/20 transition-all"
             >
-              Create account
+              Sign up with email
             </Button>
           </div>
 
-          <div className="pt-2 text-center">
-            <p className="text-xs text-muted-foreground">
-              Already have an account?{' '}
-              <Link
-                href={`/login?next=${encodeURIComponent(nextUrl)}`}
-                className="text-primary font-semibold hover:underline"
-              >
-                Sign in
-              </Link>
-            </p>
-          </div>
+          <p className="text-center text-xs text-muted-foreground pt-1">
+            Already have an account?{' '}
+            <Link
+              href={`/login?next=${encodeURIComponent(nextUrl)}`}
+              className="text-primary font-semibold hover:underline"
+            >
+              Sign in
+            </Link>
+          </p>
         </div>
       )}
 
-      {/* STEP 2: Basic Information */}
-      {step === 2 && (
-        <form onSubmit={handleStep2Next} className="space-y-4">
+      {/* STEP 1 OF 5: Basic Information */}
+      {step === 1 && (
+        <form onSubmit={handleStep1Next} className="space-y-4">
           <div>
             <h1 className="text-xl font-bold text-foreground">Create your account</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Tell us a bit about yourself to get started.
+              Enter your name, email, and date of birth.
             </p>
           </div>
 
@@ -466,7 +457,7 @@ export default function RegisterPage() {
             <Label htmlFor="reg-display-name">Name</Label>
             <Input
               id="reg-display-name"
-              placeholder="Gokul Krishnan"
+              placeholder="Your name"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               maxLength={100}
@@ -498,27 +489,24 @@ export default function RegisterPage() {
               max={new Date().toISOString().split('T')[0]}
               className="rounded-xl"
             />
-            <p className="text-[11px] text-muted-foreground">
-              This will not be shown publicly unless you choose to display it.
-            </p>
           </div>
 
-          <Button type="submit" disabled={isLoading} className="w-full py-5 rounded-xl font-semibold">
-            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Next'}
+          <Button type="submit" disabled={isLoading} className="w-full h-11 rounded-xl font-semibold">
+            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
           </Button>
         </form>
       )}
 
-      {/* STEP 3: Email Verification */}
-      {step === 3 && (
-        <form onSubmit={handleStep3Verify} className="space-y-4">
+      {/* STEP 2 OF 5: Email Verification */}
+      {step === 2 && (
+        <form onSubmit={handleStep2Verify} className="space-y-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-primary">
               <MailCheck className="w-5 h-5" />
-              <h1 className="text-xl font-bold text-foreground">We sent you a code</h1>
+              <h1 className="text-xl font-bold text-foreground">Verify your email</h1>
             </div>
             <p className="text-xs text-muted-foreground">
-              Enter the 6-digit verification code sent to <span className="text-foreground font-medium">{email}</span>.
+              Enter the 6-digit code sent to <span className="text-foreground font-medium">{email}</span>.
             </p>
           </div>
 
@@ -553,23 +541,23 @@ export default function RegisterPage() {
               onClick={sendOtpCode}
               className="text-primary hover:underline disabled:text-muted-foreground disabled:no-underline font-medium"
             >
-              {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend verification code'}
+              {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend code'}
             </button>
           </div>
 
-          <Button type="submit" disabled={isLoading} className="w-full py-5 rounded-xl font-semibold">
+          <Button type="submit" disabled={isLoading} className="w-full h-11 rounded-xl font-semibold">
             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify & Continue'}
           </Button>
         </form>
       )}
 
-      {/* STEP 4: Password */}
-      {step === 4 && (
-        <form onSubmit={handleStep4Next} className="space-y-4">
+      {/* STEP 3 OF 5: Password Creation */}
+      {step === 3 && (
+        <form onSubmit={handleStep3Next} className="space-y-4">
           <div>
-            <h1 className="text-xl font-bold text-foreground">You’ll need a password</h1>
+            <h1 className="text-xl font-bold text-foreground">Secure your account</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Make sure it’s 8 characters or more.
+              Create a password with at least 8 characters.
             </p>
           </div>
 
@@ -640,19 +628,19 @@ export default function RegisterPage() {
             </div>
           </div>
 
-          <Button type="submit" className="w-full py-5 rounded-xl font-semibold">
-            Next
+          <Button type="submit" className="w-full h-11 rounded-xl font-semibold">
+            Continue
           </Button>
         </form>
       )}
 
-      {/* STEP 5: Choose Username & Create Account */}
-      {step === 5 && (
-        <form onSubmit={handleStep5CreateAccount} className="space-y-4">
+      {/* STEP 4 OF 5: Username Selection & Account Creation */}
+      {step === 4 && (
+        <form onSubmit={handleStep4CreateAccount} className="space-y-4">
           <div>
-            <h1 className="text-xl font-bold text-foreground">What should we call you?</h1>
+            <h1 className="text-xl font-bold text-foreground">Choose your username</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Your @username is unique. You can always change it later.
+              Pick a unique handle for your NOVA profile.
             </p>
           </div>
 
@@ -691,124 +679,43 @@ export default function RegisterPage() {
           </div>
 
           {usernameSuggestions.length > 0 && (
-            <div className="space-y-1.5">
-              <p className="text-[11px] text-muted-foreground">Suggestions</p>
-              <div className="flex flex-wrap gap-1.5">
-                {usernameSuggestions.map((sug) => (
-                  <button
-                    key={sug}
-                    type="button"
-                    onClick={() => setUsername(sug)}
-                    className="px-2.5 py-1 rounded-full text-xs bg-secondary/70 hover:bg-primary/15 hover:text-primary text-foreground border border-border/70 transition-colors"
-                  >
-                    @{sug}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-wrap gap-1.5">
+              {usernameSuggestions.map((sug) => (
+                <button
+                  key={sug}
+                  type="button"
+                  onClick={() => setUsername(sug)}
+                  className="px-2.5 py-1 rounded-full text-xs bg-secondary/70 hover:bg-primary/15 hover:text-primary text-foreground border border-border/70 transition-colors"
+                >
+                  @{sug}
+                </button>
+              ))}
             </div>
           )}
 
           <Button
             type="submit"
             disabled={isLoading || usernameAvailable === false}
-            className="w-full py-5 rounded-xl font-semibold shadow-md shadow-primary/20"
+            className="w-full h-11 rounded-xl font-semibold shadow-md shadow-primary/20"
           >
             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create Account'}
           </Button>
         </form>
       )}
 
-      {/* STEP 6: Personalize NOVA */}
-      {step === 6 && (
+      {/* STEP 5 OF 5: Optional Profile Personalization */}
+      {step === 5 && (
         <div className="space-y-4">
           <div>
-            <div className="flex items-center gap-2 text-primary">
-              <Globe className="w-4 h-4" />
-              <h1 className="text-xl font-bold text-foreground">Personalize NOVA</h1>
-            </div>
+            <h1 className="text-xl font-bold text-foreground">Personalize your profile</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Pick your preferred language and topics you care about.
+              Optional — customize your photo, bio, language, and interests.
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="reg-lang">Preferred language</Label>
-            <select
-              id="reg-lang"
-              value={preferredLanguage}
-              onChange={(e) => setPreferredLanguage(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-input bg-background text-sm text-foreground"
-            >
-              {SUPPORTED_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.nativeName} ({l.name})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-2">
-            <Label>Interests (optional)</Label>
-            <div className="flex flex-wrap gap-2">
-              {INTEREST_TOPICS.map((topic) => {
-                const active = selectedInterests.includes(topic);
-                return (
-                  <button
-                    key={topic}
-                    type="button"
-                    onClick={() =>
-                      setSelectedInterests((prev) =>
-                        prev.includes(topic) ? prev.filter((t) => t !== topic) : [...prev, topic]
-                      )
-                    }
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors flex items-center gap-1 ${
-                      active
-                        ? 'bg-primary text-white border-primary'
-                        : 'bg-secondary/40 text-foreground border-border hover:border-primary/50'
-                    }`}
-                  >
-                    {active && <Check className="w-3 h-3" />}
-                    <span>{topic}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setStep(7)}
-              className="flex-1 rounded-xl h-11 text-xs"
-            >
-              Skip for now
-            </Button>
-            <Button
-              type="button"
-              disabled={isLoading}
-              onClick={handleStep6Save}
-              className="flex-1 rounded-xl h-11 font-semibold"
-            >
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Continue'}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 7: Profile Customization */}
-      {step === 7 && (
-        <div className="space-y-4">
-          <div>
-            <h1 className="text-xl font-bold text-foreground">Customize your profile</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Add a profile photo, banner, and bio. You can skip this and edit anytime.
-            </p>
-          </div>
-
-          {/* Banner + Avatar Preview */}
+          {/* Compact Banner + Avatar Picker */}
           <div className="rounded-xl border border-border overflow-hidden bg-card/40">
-            <div className="relative h-24 bg-gradient-to-r from-violet-600/30 via-indigo-600/20 to-purple-600/30">
+            <div className="relative h-20 bg-gradient-to-r from-violet-600/30 via-indigo-600/20 to-purple-600/30">
               {bannerPreview && (
                 <img src={bannerPreview} alt="Banner preview" className="w-full h-full object-cover" />
               )}
@@ -828,16 +735,16 @@ export default function RegisterPage() {
                 onChange={(e) => handleImagePick(e, 'banner')}
               />
             </div>
-            <div className="px-4 pb-3 -mt-8 flex items-end justify-between">
+            <div className="px-4 pb-2.5 -mt-7 flex items-end justify-between">
               <button
                 type="button"
                 onClick={() => avatarInputRef.current?.click()}
-                className="relative w-16 h-16 rounded-full ring-4 ring-background bg-secondary overflow-hidden flex items-center justify-center group"
+                className="relative w-14 h-14 rounded-full ring-4 ring-background bg-secondary overflow-hidden flex items-center justify-center group"
               >
                 {avatarPreview ? (
                   <img src={avatarPreview} alt="Avatar preview" className="w-full h-full object-cover" />
                 ) : (
-                  <ImagePlus className="w-5 h-5 text-muted-foreground group-hover:text-primary" />
+                  <ImagePlus className="w-4 h-4 text-muted-foreground group-hover:text-primary" />
                 )}
               </button>
               <input
@@ -851,78 +758,84 @@ export default function RegisterPage() {
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="reg-bio">Bio (optional)</Label>
+          <div className="grid grid-cols-2 gap-2">
             <Input
-              id="reg-bio"
-              placeholder="Tell NOVA about yourself..."
+              placeholder="Bio (optional)"
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               maxLength={200}
-              className="rounded-xl"
+              className="rounded-xl text-xs h-9"
             />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="reg-location">Location (optional)</Label>
             <Input
-              id="reg-location"
-              placeholder="Chennai, India"
+              placeholder="Location (optional)"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               maxLength={100}
-              className="rounded-xl"
+              className="rounded-xl text-xs h-9"
             />
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="reg-lang" className="text-xs">Preferred language</Label>
+            <select
+              id="reg-lang"
+              value={preferredLanguage}
+              onChange={(e) => setPreferredLanguage(e.target.value)}
+              className="w-full h-9 px-3 rounded-xl border border-input bg-background text-xs text-foreground"
+            >
+              {SUPPORTED_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.nativeName} ({l.name})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {INTEREST_TOPICS.map((topic) => {
+              const active = selectedInterests.includes(topic);
+              return (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() =>
+                    setSelectedInterests((prev) =>
+                      prev.includes(topic) ? prev.filter((t) => t !== topic) : [...prev, topic]
+                    )
+                  }
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors flex items-center gap-1 ${
+                    active
+                      ? 'bg-primary text-white border-primary'
+                      : 'bg-secondary/40 text-foreground border-border hover:border-primary/50'
+                  }`}
+                >
+                  {active && <Check className="w-3 h-3" />}
+                  <span>{topic}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex items-center gap-2 pt-1">
             <Button
               type="button"
               variant="ghost"
-              onClick={() => setStep(8)}
-              className="flex-1 rounded-xl h-11 text-xs"
+              onClick={() => {
+                window.location.href = nextUrl;
+              }}
+              className="flex-1 rounded-xl h-10 text-xs"
             >
               Skip for now
             </Button>
             <Button
               type="button"
               disabled={isLoading}
-              onClick={handleStep7Save}
-              className="flex-1 rounded-xl h-11 font-semibold"
+              onClick={handleStep5Finish}
+              className="flex-1 rounded-xl h-10 font-semibold text-xs"
             >
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Finish Setup'}
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Finish & enter NOVA'}
             </Button>
           </div>
-        </div>
-      )}
-
-      {/* STEP 8: Complete */}
-      {step === 8 && (
-        <div className="text-center space-y-5 py-3">
-          <div className="w-14 h-14 rounded-full bg-primary/15 text-primary flex items-center justify-center mx-auto">
-            <Sparkles className="w-7 h-7" />
-          </div>
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-extrabold text-foreground">
-              Welcome to NOVA, {user?.display_name || displayName}!
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Your account <span className="text-primary font-semibold">@{user?.username || username}</span> is ready.
-            </p>
-          </div>
-          <div className="flex items-center justify-center gap-2 text-xs text-emerald-500 font-medium">
-            <UserCheck className="w-4 h-4" />
-            <span>Email verified & signed in</span>
-          </div>
-          <Button
-            type="button"
-            onClick={() => {
-              window.location.href = nextUrl;
-            }}
-            className="w-full py-5 rounded-xl font-bold text-sm shadow-md shadow-primary/20"
-          >
-            Go to NOVA Feed
-          </Button>
         </div>
       )}
     </div>
