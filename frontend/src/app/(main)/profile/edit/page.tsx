@@ -366,6 +366,9 @@ export default function EditProfilePage() {
 
       setUser(res.data);
       queryClient.invalidateQueries({ queryKey: ['profile'] });
+      queryClient.invalidateQueries({ queryKey: ['user-posts'] });
+      queryClient.invalidateQueries({ queryKey: ['feed'] });
+      queryClient.invalidateQueries({ queryKey: ['discovery-feed'] });
       toast.success('Profile updated!');
       router.push(`/profile/${res.data.username}`);
     } catch (err: any) {
