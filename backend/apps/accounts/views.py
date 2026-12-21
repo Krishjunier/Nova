@@ -335,8 +335,11 @@ class ProfileDetailView(generics.RetrieveUpdateAPIView):
     def get_object(self):
         username = self.kwargs.get('username')
         if username == 'me' and self.request.user.is_authenticated:
-            return self.request.user
-        return get_object_or_404(User, username__iexact=username)
+            obj = self.request.user
+        else:
+            obj = get_object_or_404(User, username__iexact=username)
+        self.check_object_permissions(self.request, obj)
+        return obj
 
 
 class FollowToggleView(views.APIView):
@@ -615,13 +618,16 @@ def generate_3d_avatar_image(
     gemini_key = (os.getenv('GEMINI_API_KEY') or '').strip()
     openai_key = (os.getenv('OPENAI_API_KEY') or '').strip()
 
+    if not gemini_key and not openai_key:
+        raise LookupError("ai_provider_unconfigured")
+
+    last_err: Exception | None = None
+
     if gemini_key:
         models_to_try = [
             os.getenv('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image'),
             'gemini-3.1-flash-image-preview',
-            'gemini-2.0-flash-exp-image-generation',
         ]
-        last_err = None
         for model in dict.fromkeys(models_to_try):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
             payload = {
@@ -642,7 +648,15 @@ def generate_3d_avatar_image(
                     "responseModalities": ["IMAGE"],
                 },
             }
-            resp = requests.post(url, json=payload, timeout=45)
+            try:
+                resp = requests.post(url, json=payload, timeout=45)
+            except requests.Timeout:
+                last_err = TimeoutError("Gemini image API timed out.")
+                continue
+            except requests.RequestException:
+                last_err = RuntimeError("Gemini image API connection failed.")
+                continue
+
             if not resp.ok:
                 err_msg = f"Gemini image API error ({resp.status_code})"
                 try:
@@ -656,6 +670,7 @@ def generate_3d_avatar_image(
                     continue
                 last_err = RuntimeError(err_msg)
                 continue
+
             data = resp.json()
             candidates = data.get('candidates') or []
             for cand in candidates:
@@ -667,29 +682,45 @@ def generate_3d_avatar_image(
                         mime = inline.get('mimeType') or inline.get('mime_type') or 'image/png'
                         return raw, mime, 'gemini'
             last_err = RuntimeError("Gemini did not return an image.")
-        if last_err:
-            raise last_err
 
     if openai_key:
-        resp = requests.post(
-            "https://api.openai.com/v1/images/edits",
-            headers={"Authorization": f"Bearer {openai_key}"},
-            data={
-                "model": "gpt-image-1",
-                "prompt": prompt,
-                "size": "1024x1024",
-            },
-            files={"image": ("reference.jpg", photo_bytes, photo_mime or "image/jpeg")},
-            timeout=60,
-        )
-        if not resp.ok:
-            raise RuntimeError(f"OpenAI image API error ({resp.status_code})")
-        data = resp.json()
-        items = data.get('data') or []
-        if items and items[0].get('b64_json'):
-            return base64.b64decode(items[0]['b64_json']), 'image/png', 'openai'
-        raise RuntimeError("OpenAI did not return an image.")
+        try:
+            resp = requests.post(
+                "https://api.openai.com/v1/images/edits",
+                headers={"Authorization": f"Bearer {openai_key}"},
+                data={
+                    "model": "gpt-image-1",
+                    "prompt": prompt,
+                    "size": "1024x1024",
+                },
+                files={"image": ("reference.jpg", photo_bytes, photo_mime or "image/jpeg")},
+                timeout=60,
+            )
+            if not resp.ok:
+                err_msg = f"OpenAI image API error ({resp.status_code})"
+                try:
+                    detail = resp.json().get('error', {}).get('message')
+                    if detail:
+                        err_msg = f"OpenAI ({resp.status_code}): {detail[:180]}"
+                except Exception:
+                    pass
+                if resp.status_code == 429:
+                    last_err = PermissionError(err_msg)
+                else:
+                    last_err = RuntimeError(err_msg)
+            else:
+                data = resp.json()
+                items = data.get('data') or []
+                if items and items[0].get('b64_json'):
+                    return base64.b64decode(items[0]['b64_json']), 'image/png', 'openai'
+                last_err = RuntimeError("OpenAI did not return an image.")
+        except requests.Timeout:
+            last_err = TimeoutError("OpenAI image API timed out.")
+        except requests.RequestException:
+            last_err = RuntimeError("OpenAI image API connection failed.")
 
+    if last_err:
+        raise last_err
     raise LookupError("ai_provider_unconfigured")
 
 
@@ -737,6 +768,15 @@ class Generate3DAvatarView(views.APIView):
             if photo_mime == 'image/jpg':
                 photo_mime = 'image/jpeg'
             photo_bytes = photo_file.read()
+            try:
+                import io
+                from PIL import Image
+                img = Image.open(io.BytesIO(photo_bytes))
+                img.verify()
+                if (img.format or '').upper() not in {'JPEG', 'PNG', 'WEBP'}:
+                    return Response({'error': 'Uploaded file is not a valid JPG, PNG, or WebP image.'}, status=status.HTTP_400_BAD_REQUEST)
+            except Exception:
+                return Response({'error': 'Uploaded file is corrupted or not a valid image.'}, status=status.HTTP_400_BAD_REQUEST)
         elif request.user.avatar:
             try:
                 with request.user.avatar.open('rb') as f:
@@ -782,6 +822,11 @@ class Generate3DAvatarView(views.APIView):
                     'code': 'ai_quota_exceeded',
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        except TimeoutError as exc:
+            return Response(
+                {'error': f'{exc} Please try again or use the 3D Customizer tab.'},
+                status=status.HTTP_504_GATEWAY_TIMEOUT,
             )
         except Exception as exc:
             return Response(

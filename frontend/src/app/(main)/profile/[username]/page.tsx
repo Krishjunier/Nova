@@ -33,6 +33,7 @@ export default function ProfilePage() {
   const [isMessaging, setIsMessaging] = useState(false);
   const [showNameHistory, setShowNameHistory] = useState(false);
   const [bannerError, setBannerError] = useState(false);
+  const [avatar3dError, setAvatar3dError] = useState(false);
   const [avatarFlipped, setAvatarFlipped] = useState(false);
   const avatarSwipeStartX = useRef<number | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -102,7 +103,8 @@ export default function ProfilePage() {
 
   useEffect(() => {
     setBannerError(false);
-  }, [profile?.banner_image]);
+    setAvatar3dError(false);
+  }, [profile?.banner_image, profile?.avatar_image]);
 
   // One-time auto-peek 3D flip on first profile visit
   useEffect(() => {
@@ -269,15 +271,21 @@ export default function ProfilePage() {
               {/* Back: Crisp AI/3D Rendered Avatar Image with float animation, or Avatar3DCanvas fallback */}
               {has3DAvatar && (
                 <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden bg-gradient-to-br from-violet-600 via-primary to-indigo-700 [backface-visibility:hidden] [transform:rotateY(180deg)]">
-                  {profile.avatar_image ? (
+                  {profile.avatar_image && !avatar3dError ? (
                     <img
                       src={profile.avatar_image}
                       alt={`${profile.display_name || profile.username}'s 3D Avatar`}
                       className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"
+                      onError={() => setAvatar3dError(true)}
                     />
                   ) : avatarFlipped && profile.avatar_config && Object.keys(profile.avatar_config).length > 0 ? (
                     <Avatar3DCanvas config={profile.avatar_config} mode="wave" />
-                  ) : null}
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-white">
+                      <span className="nova-wave-hand text-3xl">👋</span>
+                      <span className="text-xs font-bold mt-1">Hi!</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

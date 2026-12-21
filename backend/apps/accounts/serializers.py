@@ -91,6 +91,20 @@ class UserProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"{label} must be a JPG, JPEG, PNG, or WebP image.")
         if name and not name.endswith(allowed_exts):
             raise serializers.ValidationError(f"{label} must be a JPG, JPEG, PNG, or WebP image.")
+        try:
+            from PIL import Image
+            if hasattr(file_obj, 'seek'):
+                file_obj.seek(0)
+            img = Image.open(file_obj)
+            img.verify()
+            if (img.format or '').upper() not in {'JPEG', 'PNG', 'WEBP'}:
+                raise serializers.ValidationError(f"{label} must be a valid JPG, PNG, or WebP image.")
+            if hasattr(file_obj, 'seek'):
+                file_obj.seek(0)
+        except serializers.ValidationError:
+            raise
+        except Exception:
+            raise serializers.ValidationError(f"{label} is not a valid or readable image file.")
         return file_obj
 
     def validate_avatar(self, value):
@@ -118,13 +132,13 @@ class UserProfileSerializer(serializers.ModelSerializer):
             mutable['date_of_birth'] = None
         if isinstance(mutable.get('avatar_config'), str):
             raw_cfg = mutable.get('avatar_config', '').strip()
-            if raw_cfg:
+            if not raw_cfg:
+                mutable['avatar_config'] = '{}'
+            elif not hasattr(data, 'getlist'):
                 try:
                     mutable['avatar_config'] = json.loads(raw_cfg)
                 except Exception:
                     pass
-            else:
-                mutable['avatar_config'] = {}
         return super().to_internal_value(mutable)
 
     def update(self, instance, validated_data):
@@ -211,13 +225,13 @@ class RegisterSerializer(serializers.ModelSerializer):
             mutable['date_of_birth'] = None
         if isinstance(mutable.get('avatar_config'), str):
             raw_cfg = mutable.get('avatar_config', '').strip()
-            if raw_cfg:
+            if not raw_cfg:
+                mutable['avatar_config'] = '{}'
+            elif not hasattr(data, 'getlist'):
                 try:
                     mutable['avatar_config'] = json.loads(raw_cfg)
                 except Exception:
                     pass
-            else:
-                mutable['avatar_config'] = {}
         return super().to_internal_value(mutable)
 
     def validate(self, attrs):
