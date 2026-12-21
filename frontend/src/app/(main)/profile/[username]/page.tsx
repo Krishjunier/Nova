@@ -125,7 +125,9 @@ export default function ProfilePage() {
   }
 
   const isSelf = profile.is_self || currentUser?.username === profile.username;
-  const isOnline = isSelf || Boolean(presence?.is_online);
+  const presenceStatus = presence?.status || (presence?.is_online ? 'online' : 'offline');
+  const isOnline = presenceStatus === 'online';
+  const isActiveRecently = presenceStatus === 'active_recently';
   const joinDate = profile.created_at ? format(new Date(profile.created_at), 'MMMM yyyy') : '';
   const birthDateLabel = profile.date_of_birth
     ? (() => {
@@ -247,8 +249,8 @@ export default function ProfilePage() {
                     className={`w-2 h-2 rounded-full transition-colors ${
                       isOnline
                         ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50'
-                        : presence?.last_seen
-                        ? 'bg-amber-500/80'
+                        : isActiveRecently
+                        ? 'bg-amber-500'
                         : 'bg-muted-foreground'
                     }`}
                   />
@@ -256,11 +258,15 @@ export default function ProfilePage() {
                     className={
                       isOnline
                         ? 'text-emerald-500 font-semibold'
+                        : isActiveRecently
+                        ? 'text-amber-500 font-medium'
                         : 'text-muted-foreground'
                     }
                   >
                     {isOnline
-                      ? 'Active Now'
+                      ? 'Online'
+                      : isActiveRecently
+                      ? 'Active recently'
                       : presence?.last_seen
                       ? `Last seen ${formatDistanceToNowStrict(new Date(presence.last_seen), { addSuffix: true })}`
                       : 'Offline'}

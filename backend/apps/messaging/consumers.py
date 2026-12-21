@@ -118,7 +118,11 @@ class DirectMessageConsumer(AsyncWebsocketConsumer):
             # Authoritative sender identity from authenticated session
             sender_username = self.user.username
             self.username = sender_username
-            ACTIVE_ONLINE_USERS.add(sender_username.lower())
+
+            if action == 'heartbeat':
+                from .presence_service import refresh_presence
+                await database_sync_to_async(refresh_presence)(str(self.user.id), sender_username.lower(), self.channel_name)
+                return
 
             sender_info = {
                 'id': str(self.user.id),

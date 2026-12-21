@@ -14,9 +14,13 @@ from .views import (
     ConversationBlockView,
     UserPresenceDetailView,
     UserPresenceSettingsView,
+    PresenceHeartbeatView,
+    PresenceDisconnectView,
 )
 
 urlpatterns = [
+    path('presence/heartbeat/', PresenceHeartbeatView.as_view(), name='presence-heartbeat'),
+    path('presence/disconnect/', PresenceDisconnectView.as_view(), name='presence-disconnect'),
     path('presence/settings/', UserPresenceSettingsView.as_view(), name='user-presence-settings'),
     path('presence/<str:username>/', UserPresenceDetailView.as_view(), name='user-presence-detail'),
     path('requests/count/', ConversationRequestsCountView.as_view(), name='conversation-requests-count'),

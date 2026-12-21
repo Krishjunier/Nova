@@ -25,17 +25,28 @@ from .mongodb_client import (
     delete_conversation,
     mark_messages_delivered,
 )
-from .presence_service import is_user_online
+from .presence_service import get_user_presence, user_connected, user_disconnected
 
-def format_participant(username: str):
+def format_participant(username: str, request=None):
     user_obj = User.objects.filter(username__iexact=username).first()
     if user_obj:
+        avatar_url = None
+        if user_obj.avatar:
+            try:
+                raw_url = user_obj.avatar.url
+                avatar_url = request.build_absolute_uri(raw_url) if request else raw_url
+            except Exception:
+                avatar_url = None
+        viewer = getattr(request, 'user', None) if request else None
+        presence = get_user_presence(str(user_obj.id), user_obj.username, requester_user=viewer)
         return {
             'id': str(user_obj.id),
             'username': user_obj.username,
             'display_name': user_obj.display_name or user_obj.username,
-            'avatar': user_obj.avatar.url if user_obj.avatar else None,
-            'is_online': is_user_online(user_obj.username),
+            'avatar': avatar_url,
+            'is_online': presence['is_online'],
+            'presence_status': presence['status'],
+            'last_seen': presence['last_seen'],
         }
     return {
         'id': username,
@@ -43,15 +54,17 @@ def format_participant(username: str):
         'display_name': username.capitalize(),
         'avatar': None,
         'is_online': False,
+        'presence_status': 'offline',
+        'last_seen': None,
     }
 
-def format_conversation(conv_doc, viewer_username: str = ''):
+def format_conversation(conv_doc, viewer_username: str = '', request=None):
     participants = conv_doc.get('participants', [])
     formatted_participants = []
     for p in participants:
         formatted_participants.append({
             'id': p,
-            'user': format_participant(p),
+            'user': format_participant(p, request=request),
         })
     conv_id = conv_doc.get('id', str(conv_doc.get('_id')))
     unread_count = get_unread_count(conv_id, viewer_username) if viewer_username else 0
@@ -88,7 +101,7 @@ class ConversationListCreateView(views.APIView):
             filter_type=filter_type,
             user_id=str(request.user.id),
         )
-        return Response([format_conversation(c, viewer_username=request.user.username) for c in convs])
+        return Response([format_conversation(c, viewer_username=request.user.username, request=request) for c in convs])
 
     def post(self, request):
         sender_username = request.user.username
@@ -150,7 +163,7 @@ class ConversationListCreateView(views.APIView):
             except Exception as e:
                 print(f"Message request notification error: {e}")
 
-        return Response(format_conversation(conv), status=status.HTTP_201_CREATED)
+        return Response(format_conversation(conv, viewer_username=request.user.username, request=request), status=status.HTTP_201_CREATED)
 
 
 class ConversationDetailView(views.APIView):
@@ -165,7 +178,7 @@ class ConversationDetailView(views.APIView):
         if not _is_conv_member(conv, request.user):
             return Response({'error': 'You do not have access to this conversation.'}, status=status.HTTP_403_FORBIDDEN)
 
-        return Response(format_conversation(conv, viewer_username=request.user.username))
+        return Response(format_conversation(conv, viewer_username=request.user.username, request=request))
 
 
 class ConversationRequestsCountView(views.APIView):
@@ -196,7 +209,7 @@ class ConversationAcceptView(views.APIView):
             return Response({'error': 'You cannot accept your own message request.'}, status=status.HTTP_400_BAD_REQUEST)
 
         updated_conv = accept_conversation_request(str(pk), request.user.username)
-        return Response(format_conversation(updated_conv, viewer_username=request.user.username), status=status.HTTP_200_OK)
+        return Response(format_conversation(updated_conv, viewer_username=request.user.username, request=request), status=status.HTTP_200_OK)
 
 
 class ConversationRejectView(views.APIView):
@@ -618,4 +631,24 @@ class UserPresenceSettingsView(views.APIView):
         from .presence_service import update_user_presence_settings
         updated = update_user_presence_settings(str(request.user.id), request.data)
         return Response(updated)
+
+
+class PresenceHeartbeatView(views.APIView):
+    """Refreshes per-tab presence TTL for authenticated HTTP/SSE sessions."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        tab_id = str(request.data.get('tab_id') or request.session.session_key or 'http')[:64]
+        info = user_connected(str(request.user.id), request.user.username, f"tab:{tab_id}")
+        return Response(info, status=status.HTTP_200_OK)
+
+
+class PresenceDisconnectView(views.APIView):
+    """Unregisters a single closing tab without marking other open tabs offline."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        tab_id = str(request.data.get('tab_id') or request.session.session_key or 'http')[:64]
+        info = user_disconnected(str(request.user.id), request.user.username, f"tab:{tab_id}")
+        return Response(info, status=status.HTTP_200_OK)
 

@@ -690,6 +690,8 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           isOtherUserOnline
                             ? 'bg-emerald-500'
+                            : otherParticipant?.presence_status === 'active_recently'
+                            ? 'bg-amber-500'
                             : otherUserLastSeen
                             ? 'bg-amber-500/80'
                             : 'bg-muted-foreground/60'
@@ -699,11 +701,15 @@ export function MessagesWorkspace({ activeConversationId }: MessagesWorkspacePro
                         className={
                           isOtherUserOnline
                             ? 'text-emerald-500 font-medium'
+                            : otherParticipant?.presence_status === 'active_recently'
+                            ? 'text-amber-500 font-medium'
                             : 'text-muted-foreground'
                         }
                       >
                         {isOtherUserOnline
-                          ? 'Active now'
+                          ? 'Online'
+                          : otherParticipant?.presence_status === 'active_recently'
+                          ? 'Active recently'
                           : otherUserLastSeen
                           ? `Last seen ${formatDistanceToNowStrict(new Date(otherUserLastSeen), {
                               addSuffix: true,

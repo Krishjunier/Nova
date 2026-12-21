@@ -43,7 +43,7 @@ export function UserAvatar({
   const { px, cls, badge, dot } = SIZE_MAP[size];
   const username = user?.username || '';
   const displayName = user?.display_name || user?.username || 'User';
-  const gradient = avatarGradient(username);
+  const gradient = avatarGradient(username.toLowerCase());
   const initials = getInitials(displayName);
   const [imgError, setImgError] = useState(false);
 

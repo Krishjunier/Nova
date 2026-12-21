@@ -39,6 +39,44 @@ export function useNotifications(filterType: 'all' | 'unread' | 'messages' | 'me
     return 'default';
   }, []);
 
+  // Cross-tab authoritative presence heartbeat (works for both WS and cross-origin SSE)
+  useEffect(() => {
+    if (!user || typeof window === 'undefined') return;
+    let tabId = '';
+    try {
+      tabId = sessionStorage.getItem('nova_tab_id') || '';
+      if (!tabId) {
+        tabId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        sessionStorage.setItem('nova_tab_id', tabId);
+      }
+    } catch {
+      tabId = `${Date.now()}`;
+    }
+
+    const sendHeartbeat = () => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(JSON.stringify({ action: 'heartbeat' }));
+        } catch {}
+      }
+      api.post('/api/messaging/presence/heartbeat/', { tab_id: tabId }).catch(() => {});
+    };
+
+    const sendDisconnect = () => {
+      api.post('/api/messaging/presence/disconnect/', { tab_id: tabId }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const interval = setInterval(sendHeartbeat, 30_000);
+    window.addEventListener('pagehide', sendDisconnect);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('pagehide', sendDisconnect);
+      sendDisconnect();
+    };
+  }, [user]);
+
   // Fetch initial unread count
   useEffect(() => {
     if (!user) {

@@ -1,147 +1,260 @@
+import logging
+import os
 import threading
+import time
 from datetime import datetime, timezone
-from apps.messaging.mongodb_client import get_db
+from django.conf import settings
 
-# Thread-safe in-memory connection tracker:
-# { user_id: { "username": str, "channels": set(channel_name, ...) } }
+logger = logging.getLogger(__name__)
+
+# Connection TTL in seconds (refreshed by 30s heartbeats)
+CONNECTION_TTL_SECONDS = 90
+# Window after disconnect during which user is shown as "Active recently"
+RECENT_ACTIVITY_SECONDS = 300
+
+# In-memory fallback for local dev/test when Redis is unavailable:
+# { user_id_str: { 'username': str, 'conns': { channel_name: expiry_epoch }, 'last_seen': str | None } }
+_LOCAL_STATE = {}
+_LOCAL_SETTINGS = {}
 _lock = threading.Lock()
-_USER_CONNECTIONS = {}
+_redis_client = None
+_redis_checked = False
+
+
+def _get_redis():
+    global _redis_client, _redis_checked
+    if _redis_checked:
+        return _redis_client
+    _redis_checked = True
+    redis_url = os.getenv('REDIS_URL', '')
+    if not redis_url:
+        cache_loc = getattr(settings, 'CACHES', {}).get('default', {}).get('LOCATION', '')
+        if isinstance(cache_loc, str) and cache_loc.startswith('redis'):
+            redis_url = cache_loc
+    if not redis_url:
+        return None
+    try:
+        import redis
+        client = redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=1.5, socket_timeout=1.5)
+        client.ping()
+        _redis_client = client
+        return _redis_client
+    except Exception as exc:
+        logger.debug("Redis unavailable for PresenceService, using in-memory fallback: %s", exc)
+        _redis_client = None
+        return None
+
 
 def get_presence_col():
+    from .mongodb_client import get_db
     db = get_db()
     col = db['user_presence']
-    try:
-        col.create_index('user_id', unique=True)
-        col.create_index('username')
-    except Exception:
-        pass
+    col.create_index([('user_id', 1)], unique=True)
     return col
+
 
 def get_presence_settings_col():
+    from .mongodb_client import get_db
     db = get_db()
     col = db['user_presence_settings']
-    try:
-        col.create_index('user_id', unique=True)
-    except Exception:
-        pass
+    col.create_index([('user_id', 1)], unique=True)
     return col
 
+
 def get_user_presence_settings(user_id: str) -> dict:
-    default_settings = {
+    user_id_str = str(user_id)
+    defaults = {
         'show_online_status': True,
         'show_last_seen': True,
     }
-    col = get_presence_settings_col()
-    record = col.find_one({'user_id': str(user_id)})
-    if record and 'settings' in record:
-        default_settings.update(record['settings'])
-    return default_settings
+    r = _get_redis()
+    if r is not None:
+        try:
+            raw = r.hgetall(f"presence:settings:{user_id_str}")
+            if raw:
+                return {
+                    'show_online_status': raw.get('show_online_status', '1') == '1',
+                    'show_last_seen': raw.get('show_last_seen', '1') == '1',
+                }
+        except Exception:
+            pass
+    with _lock:
+        if user_id_str in _LOCAL_SETTINGS:
+            return {**defaults, **_LOCAL_SETTINGS[user_id_str]}
+    try:
+        col = get_presence_settings_col()
+        doc = col.find_one({'user_id': user_id_str})
+        if doc and 'settings' in doc:
+            merged = {**defaults, **doc['settings']}
+            with _lock:
+                _LOCAL_SETTINGS[user_id_str] = merged
+            return merged
+    except Exception:
+        pass
+    return defaults
+
 
 def update_user_presence_settings(user_id: str, new_settings: dict) -> dict:
-    current = get_user_presence_settings(user_id)
-    current.update({k: v for k, v in new_settings.items() if k in ('show_online_status', 'show_last_seen')})
-    col = get_presence_settings_col()
-    col.update_one(
-        {'user_id': str(user_id)},
-        {'$set': {'user_id': str(user_id), 'settings': current, 'updated_at': datetime.now(timezone.utc).isoformat()}},
-        upsert=True
-    )
+    user_id_str = str(user_id)
+    current = get_user_presence_settings(user_id_str)
+    current.update({k: bool(v) for k, v in new_settings.items() if k in ('show_online_status', 'show_last_seen')})
+    with _lock:
+        _LOCAL_SETTINGS[user_id_str] = dict(current)
+    r = _get_redis()
+    if r is not None:
+        try:
+            r.hset(
+                f"presence:settings:{user_id_str}",
+                mapping={
+                    'show_online_status': '1' if current['show_online_status'] else '0',
+                    'show_last_seen': '1' if current['show_last_seen'] else '0',
+                },
+            )
+        except Exception:
+            pass
+    try:
+        col = get_presence_settings_col()
+        col.update_one(
+            {'user_id': user_id_str},
+            {'$set': {'user_id': user_id_str, 'settings': current, 'updated_at': datetime.now(timezone.utc).isoformat()}},
+            upsert=True,
+        )
+    except Exception:
+        pass
     return current
 
+
+def _redis_active_count(r, user_id_str: str) -> int:
+    set_key = f"presence:conns:{user_id_str}"
+    members = r.smembers(set_key) or []
+    active = 0
+    stale = []
+    for ch in members:
+        if r.exists(f"presence:conn:{user_id_str}:{ch}"):
+            active += 1
+        else:
+            stale.append(ch)
+    if stale:
+        r.srem(set_key, *stale)
+    return active
+
+
+def _local_active_count(user_id_str: str) -> int:
+    now_ts = time.time()
+    entry = _LOCAL_STATE.get(user_id_str)
+    if not entry:
+        return 0
+    conns = entry['conns']
+    stale = [ch for ch, exp in conns.items() if exp <= now_ts]
+    for ch in stale:
+        del conns[ch]
+    return len(conns)
+
+
+def _persist_mongo_presence(user_id_str: str, username_clean: str, is_online: bool, count: int, last_seen_iso: str = None):
+    try:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        col = get_presence_col()
+        update_fields = {
+            'user_id': user_id_str,
+            'username': username_clean,
+            'is_online': is_online,
+            'connection_count': count,
+            'updated_at': now_iso,
+        }
+        if last_seen_iso is not None:
+            update_fields['last_seen'] = last_seen_iso
+        col.update_one({'user_id': user_id_str}, {'$set': update_fields}, upsert=True)
+    except Exception:
+        pass
+
+
 def user_connected(user_id: str, username: str, channel_name: str) -> dict:
-    """
-    Registers a new active socket connection for a user.
-    Tracks multi-device / multi-tab connections and triggers online transition.
-    """
+    """Registers or refreshes an active connection for a user (multi-tab/multi-device)."""
     user_id_str = str(user_id)
-    username_clean = username.lower()
-    just_came_online = False
+    username_clean = (username or '').lower()
+    r = _get_redis()
 
-    with _lock:
-        if user_id_str not in _USER_CONNECTIONS:
-            _USER_CONNECTIONS[user_id_str] = {
+    if r is not None:
+        try:
+            prev_count = _redis_active_count(r, user_id_str)
+            r.setex(f"presence:conn:{user_id_str}:{channel_name}", CONNECTION_TTL_SECONDS, '1')
+            r.sadd(f"presence:conns:{user_id_str}", channel_name)
+            r.expire(f"presence:conns:{user_id_str}", CONNECTION_TTL_SECONDS * 2)
+            active_count = _redis_active_count(r, user_id_str)
+            just_came_online = prev_count == 0 and active_count > 0
+        except Exception:
+            r = None
+
+    if r is None:
+        with _lock:
+            prev_count = _local_active_count(user_id_str)
+            entry = _LOCAL_STATE.setdefault(user_id_str, {
                 'username': username_clean,
-                'channels': set(),
-            }
-        channels = _USER_CONNECTIONS[user_id_str]['channels']
-        if len(channels) == 0:
-            just_came_online = True
-        channels.add(channel_name)
-        active_count = len(channels)
+                'conns': {},
+                'last_seen': None,
+            })
+            entry['username'] = username_clean
+            entry['conns'][channel_name] = time.time() + CONNECTION_TTL_SECONDS
+            active_count = len(entry['conns'])
+            just_came_online = prev_count == 0 and active_count > 0
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    col = get_presence_col()
-    col.update_one(
-        {'user_id': user_id_str},
-        {
-            '$set': {
-                'user_id': user_id_str,
-                'username': username_clean,
-                'is_online': True,
-                'connection_count': active_count,
-                'updated_at': now_iso,
-            }
-        },
-        upsert=True
-    )
-
+    _persist_mongo_presence(user_id_str, username_clean, True, active_count)
     return {
+        'status': 'online',
         'is_online': True,
         'just_came_online': just_came_online,
         'connection_count': active_count,
         'username': username_clean,
     }
 
+
+def refresh_presence(user_id: str, username: str, channel_name: str) -> dict:
+    """Refreshes TTL for an active tab/socket heartbeat."""
+    return user_connected(user_id, username, channel_name)
+
+
 def user_disconnected(user_id: str, username: str, channel_name: str) -> dict:
     """
-    Unregisters a disconnected socket. If active connections reach 0,
-    marks the user as OFFLINE and records the last_seen timestamp.
+    Unregisters a disconnected socket/tab. Only transitions user out of ONLINE
+    when remaining active connections across all tabs/devices reach 0.
     """
     user_id_str = str(user_id)
-    username_clean = username.lower()
-    just_went_offline = False
-    active_count = 0
-    last_seen_iso = None
-
-    with _lock:
-        if user_id_str in _USER_CONNECTIONS:
-            channels = _USER_CONNECTIONS[user_id_str]['channels']
-            channels.discard(channel_name)
-            active_count = len(channels)
-            if active_count == 0:
-                just_went_offline = True
-                del _USER_CONNECTIONS[user_id_str]
-
-    col = get_presence_col()
+    username_clean = (username or '').lower()
     now_iso = datetime.now(timezone.utc).isoformat()
+    r = _get_redis()
+    active_count = 0
 
-    if just_went_offline:
-        last_seen_iso = now_iso
-        col.update_one(
-            {'user_id': user_id_str},
-            {
-                '$set': {
-                    'is_online': False,
-                    'connection_count': 0,
-                    'last_seen': last_seen_iso,
-                    'updated_at': now_iso,
-                }
-            },
-            upsert=True
-        )
-    else:
-        col.update_one(
-            {'user_id': user_id_str},
-            {
-                '$set': {
-                    'connection_count': active_count,
-                    'updated_at': now_iso,
-                }
-            },
-            upsert=True
-        )
+    if r is not None:
+        try:
+            r.delete(f"presence:conn:{user_id_str}:{channel_name}")
+            r.srem(f"presence:conns:{user_id_str}", channel_name)
+            active_count = _redis_active_count(r, user_id_str)
+            if active_count == 0:
+                r.set(f"presence:last_seen:{user_id_str}", now_iso)
+        except Exception:
+            r = None
 
+    if r is None:
+        with _lock:
+            entry = _LOCAL_STATE.get(user_id_str)
+            if entry:
+                entry['conns'].pop(channel_name, None)
+                active_count = _local_active_count(user_id_str)
+                if active_count == 0:
+                    entry['last_seen'] = now_iso
+
+    just_went_offline = active_count == 0
+    last_seen_iso = now_iso if just_went_offline else None
+    _persist_mongo_presence(
+        user_id_str,
+        username_clean,
+        not just_went_offline,
+        active_count,
+        last_seen_iso=last_seen_iso,
+    )
     return {
+        'status': 'online' if not just_went_offline else 'active_recently',
         'is_online': not just_went_offline,
         'just_went_offline': just_went_offline,
         'connection_count': active_count,
@@ -149,75 +262,107 @@ def user_disconnected(user_id: str, username: str, channel_name: str) -> dict:
         'username': username_clean,
     }
 
+
 def is_user_online(user_id: str) -> bool:
+    """Returns True if the user (by canonical UUID) has >= 1 active unexpired connection."""
+    user_id_str = str(user_id)
+    r = _get_redis()
+    if r is not None:
+        try:
+            return _redis_active_count(r, user_id_str) > 0
+        except Exception:
+            pass
     with _lock:
-        data = _USER_CONNECTIONS.get(str(user_id))
-        if data and len(data['channels']) > 0:
-            return True
-    return False
+        return _local_active_count(user_id_str) > 0
+
+
+def _get_raw_last_seen(user_id_str: str) -> str | None:
+    r = _get_redis()
+    if r is not None:
+        try:
+            val = r.get(f"presence:last_seen:{user_id_str}")
+            if val:
+                return val
+        except Exception:
+            pass
+    with _lock:
+        entry = _LOCAL_STATE.get(user_id_str)
+        if entry and entry.get('last_seen'):
+            return entry['last_seen']
+    try:
+        col = get_presence_col()
+        record = col.find_one({'user_id': user_id_str})
+        if record:
+            return record.get('last_seen')
+    except Exception:
+        pass
+    return None
+
 
 def get_user_presence(target_user_id: str, target_username: str = None, requester_user=None) -> dict:
     """
-    Returns the real-time presence of a user, strictly enforcing privacy settings
-    (show_online_status and show_last_seen) and block relationships.
+    Authoritative presence lookup returning:
+    - status: 'online' | 'active_recently' | 'offline'
+    - is_online: bool
+    - active_recently: bool
+    - last_seen: ISO timestamp | None
+    - privacy_masked: bool
     """
     target_id_str = str(target_user_id)
-    username = target_username or ''
 
-    # 1. Check Block relationship
     if requester_user and requester_user.is_authenticated:
-        from apps.accounts.models import Block, User
-        target_obj = User.objects.filter(id=target_id_str).first()
-        if target_obj:
-            username = target_obj.username
-            if Block.objects.filter(blocker=target_obj, blocked=requester_user).exists() or \
-               Block.objects.filter(blocker=requester_user, blocked=target_obj).exists():
+        try:
+            from apps.accounts.models import Block
+            is_blocked = Block.objects.filter(blocker=requester_user, blocked_id=target_user_id).exists() or \
+                         Block.objects.filter(blocker_id=target_user_id, blocked=requester_user).exists()
+            if is_blocked:
                 return {
                     'user_id': target_id_str,
-                    'username': username,
+                    'username': target_username,
+                    'status': 'offline',
                     'is_online': False,
+                    'active_recently': False,
                     'last_seen': None,
                     'privacy_masked': True,
                 }
+        except Exception:
+            pass
 
-    # 2. Privacy settings check
-    settings = get_user_presence_settings(target_id_str)
-    show_online = settings.get('show_online_status', True)
-    show_last_seen = settings.get('show_last_seen', True)
-
-    # 3. Read raw state from in-memory / MongoDB
-    col = get_presence_col()
-    record = col.find_one({'user_id': target_id_str})
+    privacy = get_user_presence_settings(target_id_str)
+    show_online = privacy.get('show_online_status', True)
+    show_last_seen = privacy.get('show_last_seen', True)
 
     raw_online = is_user_online(target_id_str)
-    raw_last_seen = record.get('last_seen') if record else None
+    raw_last_seen = _get_raw_last_seen(target_id_str)
 
-    # Mask according to privacy preferences
     is_online_reported = raw_online if show_online else False
     last_seen_reported = (raw_last_seen if show_last_seen else None) if not is_online_reported else None
 
+    active_recently = False
+    if not is_online_reported and last_seen_reported:
+        try:
+            dt = datetime.fromisoformat(last_seen_reported.replace('Z', '+00:00'))
+            age_seconds = (datetime.now(timezone.utc) - dt).total_seconds()
+            if 0 <= age_seconds <= RECENT_ACTIVITY_SECONDS:
+                active_recently = True
+        except Exception:
+            pass
+
+    status_label = 'online' if is_online_reported else ('active_recently' if active_recently else 'offline')
+
     return {
         'user_id': target_id_str,
-        'username': username or (record.get('username') if record else ''),
+        'username': target_username,
+        'status': status_label,
         'is_online': is_online_reported,
+        'active_recently': active_recently,
         'last_seen': last_seen_reported,
         'privacy_masked': not show_online or not show_last_seen,
     }
 
-def get_all_online_usernames() -> list:
-    """Returns list of all usernames currently online that allow show_online_status."""
-    with _lock:
-        online_user_ids = [uid for uid, data in _USER_CONNECTIONS.items() if len(data['channels']) > 0]
-    
-    col_settings = get_presence_settings_col()
-    hidden_records = col_settings.find({'settings.show_online_status': False})
-    hidden_ids = {r['user_id'] for r in hidden_records}
 
-    result = []
+def clear_all_presence():
+    """Utility for tests to reset in-memory presence state."""
     with _lock:
-        for uid in online_user_ids:
-            if uid not in hidden_ids:
-                data = _USER_CONNECTIONS.get(uid)
-                if data and data['username']:
-                    result.append(data['username'])
-    return result
+        _LOCAL_STATE.clear()
+        _LOCAL_SETTINGS.clear()
