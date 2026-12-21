@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
@@ -26,6 +26,8 @@ export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [isMessaging, setIsMessaging] = useState(false);
   const [showNameHistory, setShowNameHistory] = useState(false);
+  const [bannerError, setBannerError] = useState(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const { data: presence } = useQuery({
     queryKey: ['presence', username],
@@ -73,9 +75,37 @@ export default function ProfilePage() {
     enabled: !!profile,
   });
 
-  const userPosts = (postsPages?.pages || []).flatMap((page: any) =>
-    Array.isArray(page) ? page : page?.results || []
-  );
+  const userPosts = useMemo(() => {
+    const raw = (postsPages?.pages || []).flatMap((page: any) =>
+      Array.isArray(page) ? page : page?.results || []
+    );
+    const seen = new Set<string>();
+    return raw.filter((p: any) => {
+      const id = String(p?.id || '');
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }, [postsPages]);
+
+  useEffect(() => {
+    setBannerError(false);
+  }, [profile?.banner_image]);
+
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || !hasNextPage || isFetchingNextPage) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage();
+        }
+      },
+      { rootMargin: '300px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, activeTab, username]);
 
   if (isLoading) {
     return (
@@ -145,9 +175,14 @@ export default function ProfilePage() {
       </header>
 
       {/* Banner */}
-      <div className="h-36 sm:h-48 bg-gradient-to-r from-violet-600/30 via-indigo-600/20 to-purple-600/30 relative">
-        {profile.banner_image && (
-          <img src={profile.banner_image} alt="Banner" className="w-full h-full object-cover" />
+      <div className="h-36 sm:h-48 bg-gradient-to-r from-violet-600/30 via-indigo-600/20 to-purple-600/30 relative overflow-hidden">
+        {profile.banner_image && !bannerError && (
+          <img
+            src={profile.banner_image}
+            alt={`${profile.display_name || profile.username}'s banner`}
+            className="w-full h-full object-cover object-center"
+            onError={() => setBannerError(true)}
+          />
         )}
       </div>
 
@@ -340,8 +375,8 @@ export default function ProfilePage() {
         </div>
       ) : (
         <>
-          {/* Tabs */}
-          <div className="flex border-b border-border text-center text-xs font-semibold overflow-x-auto">
+          {/* Sticky Tabs */}
+          <div className="sticky top-[57px] z-20 bg-background/90 backdrop-blur-md flex border-b border-border text-center text-xs font-semibold overflow-x-auto">
             {PROFILE_TABS.map((tab) => (
               <button
                 key={tab}
@@ -370,7 +405,7 @@ export default function ProfilePage() {
                 ))}
               </div>
               {hasNextPage && (
-                <div className="p-4 flex justify-center border-t border-border/60">
+                <div ref={loadMoreSentinelRef} className="p-4 flex justify-center border-t border-border/60">
                   <Button
                     variant="outline"
                     size="sm"

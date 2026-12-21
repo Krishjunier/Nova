@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { loginUser } from '@/lib/auth';
 import { useAuthStore } from '@/store/auth';
+import { getSafeNextUrl } from '@/store/authPrompt';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 import { useI18n } from '@/lib/i18n';
 
@@ -20,6 +21,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [nextUrl, setNextUrl] = useState('/home');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const rawNext = new URLSearchParams(window.location.search).get('next');
+      setNextUrl(getSafeNextUrl(rawNext, '/home'));
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +43,7 @@ export default function LoginPage() {
     try {
       const user = await loginUser({ username_or_email: usernameOrEmail, password });
       setUser(user);
-      window.location.href = '/home';
+      window.location.href = nextUrl;
     } catch (err: any) {
       console.error('Login Error:', err);
       const status = err?.response?.status;
@@ -68,6 +77,7 @@ export default function LoginPage() {
       <div className="space-y-4">
         <GoogleAuthButton
           label={t('auth.sign_in_google')}
+          nextUrl={nextUrl}
           onError={(msg) => setError(msg)}
         />
 

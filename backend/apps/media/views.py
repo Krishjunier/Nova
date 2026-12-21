@@ -79,20 +79,8 @@ def can_access_media(user, media: Media) -> bool:
     return False
 
 
-def _serve_media_file_response(request, file_path: str, as_attachment: bool = False):
-    """Serves a file from MEDIA_ROOT with HTTP Range support for video/audio streaming."""
-    try:
-        full_path = safe_join(settings.MEDIA_ROOT, file_path)
-    except Exception:
-        raise Http404("Invalid media path.")
-
-    if not os.path.exists(full_path) or not os.path.isfile(full_path):
-        raise Http404("Media file not found.")
-
-    content_type, _ = mimetypes.guess_type(full_path)
-    content_type = content_type or 'application/octet-stream'
-    file_size = os.path.getsize(full_path)
-
+def _serve_bytes_response(request, data: bytes, content_type: str, filename: str, as_attachment: bool = False, is_public_profile_asset: bool = False):
+    file_size = len(data)
     range_header = request.headers.get('Range') or request.META.get('HTTP_RANGE')
     if range_header and range_header.startswith('bytes='):
         try:
@@ -105,12 +93,7 @@ def _serve_media_file_response(request, file_path: str, as_attachment: bool = Fa
                 return HttpResponse(status=416)
 
             length = end - start + 1
-            f = open(full_path, 'rb')
-            f.seek(start)
-            data = f.read(length)
-            f.close()
-
-            resp = HttpResponse(data, status=206, content_type=content_type)
+            resp = HttpResponse(data[start:end + 1], status=206, content_type=content_type)
             resp['Content-Range'] = f'bytes {start}-{end}/{file_size}'
             resp['Content-Length'] = str(length)
             resp['Accept-Ranges'] = 'bytes'
@@ -118,13 +101,80 @@ def _serve_media_file_response(request, file_path: str, as_attachment: bool = Fa
         except Exception:
             pass
 
-    response = FileResponse(open(full_path, 'rb'), content_type=content_type)
-    response['Content-Length'] = str(file_size)
-    response['Accept-Ranges'] = 'bytes'
+    resp = HttpResponse(data, content_type=content_type)
+    resp['Content-Length'] = str(file_size)
+    resp['Accept-Ranges'] = 'bytes'
+    if is_public_profile_asset:
+        resp['Cache-Control'] = 'public, max-age=3600'
     if as_attachment:
-        filename = os.path.basename(full_path)
-        response['Content-Disposition'] = f'attachment; filename="{filename}"'
-    return response
+        resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return resp
+
+
+def _serve_media_file_response(request, file_path: str, as_attachment: bool = False):
+    """Serves a file from MEDIA_ROOT or persistent StoredMediaFile with HTTP Range support."""
+    clean_rel = file_path.replace('\\', '/').lstrip('/')
+    is_public_profile_asset = clean_rel.startswith('avatars/') or clean_rel.startswith('banners/')
+
+    try:
+        full_path = safe_join(settings.MEDIA_ROOT, clean_rel)
+    except Exception:
+        raise Http404("Invalid media path.")
+
+    if os.path.exists(full_path) and os.path.isfile(full_path):
+        content_type, _ = mimetypes.guess_type(full_path)
+        content_type = content_type or 'application/octet-stream'
+        file_size = os.path.getsize(full_path)
+
+        range_header = request.headers.get('Range') or request.META.get('HTTP_RANGE')
+        if range_header and range_header.startswith('bytes='):
+            try:
+                range_spec = range_header.replace('bytes=', '').split(',')[0].strip()
+                start_str, end_str = range_spec.split('-')
+                start = int(start_str) if start_str else 0
+                end = int(end_str) if end_str else file_size - 1
+                end = min(end, file_size - 1)
+                if start > end or start >= file_size:
+                    return HttpResponse(status=416)
+
+                length = end - start + 1
+                with open(full_path, 'rb') as f:
+                    f.seek(start)
+                    data = f.read(length)
+
+                resp = HttpResponse(data, status=206, content_type=content_type)
+                resp['Content-Range'] = f'bytes {start}-{end}/{file_size}'
+                resp['Content-Length'] = str(length)
+                resp['Accept-Ranges'] = 'bytes'
+                return resp
+            except Exception:
+                pass
+
+        response = FileResponse(open(full_path, 'rb'), content_type=content_type)
+        response['Content-Length'] = str(file_size)
+        response['Accept-Ranges'] = 'bytes'
+        if is_public_profile_asset:
+            response['Cache-Control'] = 'public, max-age=3600'
+        if as_attachment:
+            filename = os.path.basename(full_path)
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+    from .models import StoredMediaFile
+    stored = StoredMediaFile.objects.filter(path=clean_rel).first()
+    if stored is None:
+        raise Http404("Media file not found.")
+
+    content_type = stored.content_type or mimetypes.guess_type(clean_rel)[0] or 'application/octet-stream'
+    filename = os.path.basename(clean_rel)
+    return _serve_bytes_response(
+        request,
+        bytes(stored.content),
+        content_type=content_type,
+        filename=filename,
+        as_attachment=as_attachment,
+        is_public_profile_asset=is_public_profile_asset,
+    )
 
 
 class MediaUploadView(views.APIView):

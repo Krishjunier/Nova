@@ -76,6 +76,28 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'post_count', 'name_change_count', 'former_names', 'created_at'
         ]
 
+    def _validate_profile_image(self, file_obj, label: str):
+        if not file_obj:
+            return file_obj
+        max_bytes = 5 * 1024 * 1024  # 5 MB
+        if getattr(file_obj, 'size', 0) > max_bytes:
+            raise serializers.ValidationError(f"{label} must be 5 MB or smaller.")
+        allowed_types = {'image/jpeg', 'image/jpg', 'image/png', 'image/webp'}
+        content_type = (getattr(file_obj, 'content_type', '') or '').lower()
+        name = (getattr(file_obj, 'name', '') or '').lower()
+        allowed_exts = ('.jpg', '.jpeg', '.png', '.webp')
+        if content_type and content_type not in allowed_types:
+            raise serializers.ValidationError(f"{label} must be a JPG, JPEG, PNG, or WebP image.")
+        if name and not name.endswith(allowed_exts):
+            raise serializers.ValidationError(f"{label} must be a JPG, JPEG, PNG, or WebP image.")
+        return file_obj
+
+    def validate_avatar(self, value):
+        return self._validate_profile_image(value, 'Profile picture')
+
+    def validate_banner_image(self, value):
+        return self._validate_profile_image(value, 'Banner image')
+
     def validate_preferred_language(self, value):
         val = (value or '').strip().lower()
         if val not in {'en', 'ta', 'ru', 'hi', 'ar', 'ml'}:

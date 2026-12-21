@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Globe } from 'lucide-react';
 import { useAuthStore } from '@/store/auth';
+import { requireAuth, readPendingActionFromStorage, savePendingActionToStorage, PendingAction } from '@/store/authPrompt';
+import { AuthPromptModal } from '@/components/auth/AuthPromptModal';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage, useI18n } from '@/lib/i18n';
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
@@ -35,8 +37,25 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
       if (sessionStorage.getItem('nova_prompt_language') === '1') {
         setLangPromptOpen(true);
       }
+      const pending = readPendingActionFromStorage();
+      if (pending?.type === 'create_post') {
+        savePendingActionToStorage(null);
+        setComposeOpen(true);
+      }
     }
   }, [user]);
+
+  useEffect(() => {
+    const onPendingAction = (e: Event) => {
+      const detail = (e as CustomEvent<PendingAction>).detail;
+      if (detail?.type === 'create_post') {
+        savePendingActionToStorage(null);
+        setComposeOpen(true);
+      }
+    };
+    window.addEventListener('nova:pending-action', onPendingAction);
+    return () => window.removeEventListener('nova:pending-action', onPendingAction);
+  }, []);
 
   const handleSaveNewUserLanguage = async () => {
     setSavingLang(true);
@@ -54,15 +73,21 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
   };
 
   return (
-    <div className="min-h-screen bg-background flex justify-center overflow-x-hidden">
-      <div className="w-full max-w-7xl flex justify-between">
+    <div className="min-h-screen md:h-screen bg-background flex justify-center overflow-x-clip md:overflow-hidden">
+      <div className="w-full max-w-7xl flex justify-between md:h-full">
         {/* Left Navigation Sidebar */}
-        <Sidebar onOpenCompose={() => setComposeOpen(true)} />
+        <Sidebar
+          onOpenCompose={() => {
+            if (requireAuth({ type: 'create_post', returnTo: pathname || '/home' })) {
+              setComposeOpen(true);
+            }
+          }}
+        />
 
-        {/* Central Content Area */}
+        {/* Central Content Area (independent vertical scroll on desktop) */}
         <main
           dir={dir}
-          className={`flex-1 min-w-0 min-h-screen pb-20 md:pb-0 ${
+          className={`flex-1 min-w-0 min-h-screen md:min-h-0 md:h-screen md:overflow-y-auto scroll-smooth pb-20 md:pb-6 ${
             isMessagesRoute
               ? 'max-w-5xl md:border-r border-border'
               : isPulseArticleRoute
@@ -81,6 +106,9 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
 
       {/* Mobile Bottom Navigation */}
       <MobileNav />
+
+      {/* X-style Auth Prompt Modal for unauthenticated interactions */}
+      <AuthPromptModal />
 
       {/* Floating Compose Modal */}
       <Dialog open={composeOpen} onOpenChange={setComposeOpen}>

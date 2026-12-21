@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { userApi } from '@/lib/api';
+import { requireAuth } from '@/store/authPrompt';
 
 export interface FollowButtonProps {
   userId?: string;
@@ -87,14 +88,17 @@ export function FollowButton({
     className,
   );
 
+  const handleFollowAction = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!requireAuth({ type: 'follow', username })) return;
+    toggleFollow();
+  };
+
   if (isRequested) {
     return (
       <button
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          toggleFollow();
-        }}
+        onClick={handleFollowAction}
         onMouseEnter={() => setIsHoveringUnfollow(true)}
         onMouseLeave={() => setIsHoveringUnfollow(false)}
         disabled={isPending}
@@ -116,10 +120,7 @@ export function FollowButton({
     return (
       <button
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          toggleFollow();
-        }}
+        onClick={handleFollowAction}
         onMouseEnter={() => setIsHoveringUnfollow(true)}
         onMouseLeave={() => setIsHoveringUnfollow(false)}
         disabled={isPending}
@@ -140,10 +141,7 @@ export function FollowButton({
   return (
     <button
       type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        toggleFollow();
-      }}
+      onClick={handleFollowAction}
       disabled={isPending}
       aria-label={`Follow @${username}`}
       className={cn(

@@ -10,12 +10,16 @@ import { Button } from '@/components/ui/button';
 interface GoogleAuthButtonProps {
   label?: string;
   onError?: (errMessage: string) => void;
+  onSuccess?: (user: any) => void;
+  nextUrl?: string;
   className?: string;
 }
 
 export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
   label = 'Continue with Google',
   onError,
+  onSuccess,
+  nextUrl,
   className = '',
 }) => {
   const router = useRouter();
@@ -27,7 +31,11 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
     try {
       const user = await signInWithGoogle();
       setUser(user);
-      window.location.href = '/home';
+      if (onSuccess) {
+        onSuccess(user);
+      } else {
+        window.location.href = nextUrl || '/home';
+      }
     } catch (err: any) {
       console.error('Google Sign-In Error:', err);
       const code = err?.code || '';

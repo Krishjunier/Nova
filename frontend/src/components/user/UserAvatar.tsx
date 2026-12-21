@@ -3,6 +3,7 @@
 // ──────────────────────────────────────────────
 // NEXUS — UserAvatar component
 // ──────────────────────────────────────────────
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { CheckCircle } from 'lucide-react';
@@ -44,6 +45,11 @@ export function UserAvatar({
   const displayName = user?.display_name || user?.username || 'User';
   const gradient = avatarGradient(username);
   const initials = getInitials(displayName);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [user?.avatar]);
 
   const avatarEl = (
     <div
@@ -54,7 +60,7 @@ export function UserAvatar({
       <div
         className="relative h-full w-full overflow-hidden rounded-full ring-2 ring-[#2A2A3A] dark:ring-[#2A2A3A] ring-offset-0"
       >
-        {user?.avatar ? (
+        {user?.avatar && !imgError ? (
           <Image
             src={user.avatar}
             alt={displayName}
@@ -62,6 +68,7 @@ export function UserAvatar({
             height={px}
             className="h-full w-full object-cover object-center"
             unoptimized
+            onError={() => setImgError(true)}
           />
         ) : (
           <div

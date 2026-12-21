@@ -1,80 +1,121 @@
-'use client';
+import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { PostDetailClient } from './PostDetailClient';
 
-import React from 'react';
-import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Loader2 } from 'lucide-react';
-import { api } from '@/lib/api';
-import { PostCard } from '@/components/post/PostCard';
-import { PostComposer } from '@/components/post/PostComposer';
-import { ReplyThread } from '@/components/post/ReplyThread';
-import { EmptyState } from '@/components/common/EmptyState';
+const BACKEND_URL = (
+  process.env.BACKEND_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  (!process.env.VERCEL ? 'http://127.0.0.1:8000' : '')
+).replace(/\/$/, '');
 
-export default function PostDetailPage() {
-  const { id } = useParams() as { id: string };
-
-  const { data: post, isLoading, refetch } = useQuery({
-    queryKey: ['post', id],
-    queryFn: async () => {
-      const res = await api.get(`/api/posts/${id}/`);
-      return res.data;
-    },
-  });
-
-  const { data: replies, refetch: refetchReplies } = useQuery({
-    queryKey: ['post-replies', id],
-    queryFn: async () => {
-      const res = await api.get(`/api/posts/${id}/replies/`);
-      return res.data?.results || res.data || [];
-    },
-    enabled: !!post,
-  });
-
-  if (isLoading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
-    );
+function resolveSiteOrigin(): string {
+  try {
+    const h = headers();
+    const host = h.get('x-forwarded-host') || h.get('host');
+    const proto = h.get('x-forwarded-proto') || (host?.includes('localhost') ? 'http' : 'https');
+    if (host) return `${proto}://${host}`;
+  } catch {}
+  if (process.env.NEXT_PUBLIC_SITE_URL) {
+    return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, '');
   }
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  return 'https://nova-omega-sepia.vercel.app';
+}
+
+function toAbsoluteUrl(rawUrl: string | null | undefined, siteOrigin: string): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) return rawUrl;
+  const path = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
+  return `${siteOrigin}${path}`;
+}
+
+async function fetchPublicPost(id: string): Promise<any | null> {
+  if (!BACKEND_URL || !id) return null;
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/posts/${encodeURIComponent(id)}/`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: { id: string };
+}): Promise<Metadata> {
+  const siteOrigin = resolveSiteOrigin();
+  const postUrl = `${siteOrigin}/post/${params.id}`;
+  const defaultImage = `${siteOrigin}/nova-logo.jpg`;
+  const post = await fetchPublicPost(params.id);
 
   if (!post) {
-    return (
-      <EmptyState
-        title="Post not found"
-        description="This post may have been deleted by its author or does not exist."
-      />
-    );
+    return {
+      title: 'Post on NOVA',
+      description: 'Connect, share, and discover communities in real-time on NOVA.',
+      openGraph: {
+        title: 'Post on NOVA',
+        description: 'Connect, share, and discover communities in real-time on NOVA.',
+        url: postUrl,
+        siteName: 'NOVA',
+        type: 'article',
+        images: [{ url: defaultImage, alt: 'NOVA' }],
+      },
+      twitter: {
+        card: 'summary_large_image',
+        title: 'Post on NOVA',
+        description: 'Connect, share, and discover communities in real-time on NOVA.',
+        images: [defaultImage],
+      },
+    };
   }
 
-  return (
-    <div>
-      <header className="sticky top-0 z-30 bg-background/80 backdrop-blur border-b border-border px-4 py-3 flex items-center gap-3">
-        <Link href="/home" className="p-1 rounded-full hover:bg-accent text-muted-foreground">
-          <ArrowLeft className="w-4 h-4" />
-        </Link>
-        <h1 className="text-base font-bold text-foreground">Post</h1>
-      </header>
+  const authorName = post.author?.display_name || post.author?.username || 'NOVA User';
+  const authorHandle = post.author?.username ? `@${post.author.username}` : '';
+  const title = authorHandle ? `${authorName} (${authorHandle}) on NOVA` : `${authorName} on NOVA`;
+  const rawContent = (post.content || '').trim().replace(/\s+/g, ' ');
+  const description =
+    rawContent.length > 200
+      ? `${rawContent.slice(0, 197)}...`
+      : rawContent || `View ${authorName}'s post on NOVA.`;
 
-      {/* Main Post Card */}
-      <PostCard post={post} />
+  const attachedImage = Array.isArray(post.media)
+    ? post.media.find((m: any) => m?.url && m.media_type !== 'video' && m.media_type !== 'audio')
+    : null;
+  const ogImage = toAbsoluteUrl(attachedImage?.url, siteOrigin) || defaultImage;
 
-      {/* Reply Composer */}
-      <div className="border-b border-border">
-        <PostComposer
-          isReply
-          parentId={post.id}
-          placeholder="Post your reply..."
-          onPostCreated={() => {
-            refetchReplies();
-            refetch();
-          }}
-        />
-      </div>
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      url: postUrl,
+      siteName: 'NOVA',
+      type: 'article',
+      images: [
+        {
+          url: ogImage,
+          alt: title,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [ogImage],
+    },
+  };
+}
 
-      {/* Replies Thread */}
-      <ReplyThread replies={replies || []} />
-    </div>
-  );
+export default async function PostDetailPage({ params }: { params: { id: string } }) {
+  const initialPost = await fetchPublicPost(params.id);
+  return <PostDetailClient id={params.id} initialPost={initialPost} />;
 }

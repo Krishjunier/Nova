@@ -36,3 +36,22 @@ class Media(models.Model):
 
     def __str__(self):
         return f"{self.media_type}: {self.file.name}"
+
+
+class StoredMediaFile(models.Model):
+    """
+    Persistent database-backed blob storage for uploaded media (avatars, banners,
+    and post/message attachments) when ephemeral container disks are used in production.
+    """
+    path = models.CharField(max_length=500, unique=True, db_index=True)
+    content = models.BinaryField()
+    content_type = models.CharField(max_length=120, default='application/octet-stream')
+    size = models.BigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"{self.path} ({self.size} bytes)"

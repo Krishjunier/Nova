@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { toast } from 'sonner';
 import {
@@ -11,8 +11,16 @@ import {
 } from 'lucide-react';
 import { UserAvatar } from '@/components/user/UserAvatar';
 import { MediaGrid } from './MediaGrid';
+import { SharePostModal } from './SharePostModal';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
+import { useAuthStore } from '@/store/auth';
+import {
+  requireAuth,
+  readPendingActionFromStorage,
+  savePendingActionToStorage,
+  PendingAction,
+} from '@/store/authPrompt';
 
 export interface PostCardProps {
   post: any;
@@ -22,6 +30,8 @@ export interface PostCardProps {
 
 export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostHidden }) => {
   const router = useRouter();
+  const pathname = usePathname();
+  const { user } = useAuthStore();
   const [liked, setLiked] = useState(post.is_liked || false);
   const [likeCount, setLikeCount] = useState(post.like_count || 0);
   const [bookmarked, setBookmarked] = useState(post.is_bookmarked || false);
@@ -30,14 +40,11 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
   const [repostCount, setRepostCount] = useState(post.repost_count || 0);
   const [isLiking, setIsLiking] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
 
-  const handleLike = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const performLike = async () => {
     if (isLiking) return;
-
-    // Optimistic toggle
     const prevLiked = liked;
     const prevCount = likeCount;
     setLiked(!prevLiked);
@@ -56,10 +63,14 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     }
   };
 
-  const handleBookmark = async (e: React.MouseEvent) => {
+  const handleLike = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!requireAuth({ type: 'like', postId: String(post.id), returnTo: pathname || '/home' })) return;
+    await performLike();
+  };
 
+  const performBookmark = async () => {
     const prevBm = bookmarked;
     const prevCount = bookmarkCount;
     setBookmarked(!prevBm);
@@ -75,10 +86,14 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     }
   };
 
-  const handleRepost = async (e: React.MouseEvent) => {
+  const handleBookmark = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!requireAuth({ type: 'bookmark', postId: String(post.id), returnTo: pathname || '/home' })) return;
+    await performBookmark();
+  };
 
+  const performRepost = async () => {
     const prevRep = reposted;
     const prevCount = repostCount;
     setReposted(!prevRep);
@@ -94,10 +109,56 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     }
   };
 
+  const handleRepost = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!requireAuth({ type: 'repost', postId: String(post.id), returnTo: pathname || '/home' })) return;
+    await performRepost();
+  };
+
+  const handleCommentClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!requireAuth({ type: 'comment', postId: String(post.id), returnTo: `/post/${post.id}` })) return;
+    router.push(`/post/${post.id}`);
+  };
+
+  const handleShareClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!requireAuth({ type: 'share', postId: String(post.id), returnTo: pathname || '/home' })) return;
+    setShareOpen(true);
+  };
+
+  useEffect(() => {
+    if (!user) return;
+    const runPending = (action: PendingAction | null) => {
+      if (!action || action.postId !== String(post.id)) return;
+      savePendingActionToStorage(null);
+      if (action.type === 'like') void performLike();
+      else if (action.type === 'bookmark') void performBookmark();
+      else if (action.type === 'repost') void performRepost();
+      else if (action.type === 'share') setShareOpen(true);
+      else if (action.type === 'comment' && pathname !== `/post/${post.id}`) {
+        router.push(`/post/${post.id}`);
+      }
+    };
+
+    runPending(readPendingActionFromStorage());
+
+    const onPending = (ev: Event) => {
+      runPending((ev as CustomEvent<PendingAction>).detail);
+    };
+    window.addEventListener('nova:pending-action', onPending);
+    return () => window.removeEventListener('nova:pending-action', onPending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, post.id]);
+
   const handleNotInterested = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setMenuOpen(false);
+    if (!requireAuth({ type: 'like', postId: String(post.id), returnTo: pathname || '/home' })) return;
     setIsHidden(true);
     toast.info("We'll tune your feed to show fewer posts like this");
 
@@ -113,6 +174,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     e.preventDefault();
     e.stopPropagation();
     setMenuOpen(false);
+    if (!requireAuth({ type: 'like', postId: String(post.id), returnTo: pathname || '/home' })) return;
     setIsHidden(true);
     toast.info('Post hidden from your feed');
 
@@ -128,6 +190,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     e.preventDefault();
     e.stopPropagation();
     setMenuOpen(false);
+    if (!requireAuth({ type: 'like', postId: String(post.id), returnTo: pathname || '/home' })) return;
     try {
       await api.post('/api/moderation/reports/', {
         post: post.id,
@@ -325,15 +388,17 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
           {/* Interaction Bar */}
           <div className="flex items-center justify-between flex-wrap gap-y-1 max-w-lg mt-3 text-muted-foreground text-xs select-none">
             {/* Reply */}
-            <Link
-              href={`/post/${post.id}`}
+            <button
+              type="button"
+              onClick={handleCommentClick}
               className="flex items-center gap-1.5 hover:text-primary transition-colors group"
+              aria-label="Reply to post"
             >
               <div className="p-1.5 rounded-full group-hover:bg-primary/10">
                 <MessageCircle className="w-4 h-4" />
               </div>
               <span>{post.reply_count || 0}</span>
-            </Link>
+            </button>
 
             {/* Repost */}
             <button
@@ -384,18 +449,8 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
 
             {/* Share */}
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                if (navigator.share) {
-                  navigator.share({
-                    title: `Post by @${post.author?.username}`,
-                    url: `${window.location.origin}/post/${post.id}`,
-                  }).catch(() => {});
-                } else {
-                  navigator.clipboard.writeText(`${window.location.origin}/post/${post.id}`);
-                  toast.success('Link copied to clipboard');
-                }
-              }}
+              type="button"
+              onClick={handleShareClick}
               className="flex items-center gap-1.5 hover:text-primary transition-colors group p-1.5 rounded-full group-hover:bg-primary/10"
               aria-label="Share post"
             >
@@ -404,6 +459,8 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
           </div>
         </div>
       </div>
+
+      <SharePostModal open={shareOpen} onOpenChange={setShareOpen} post={post} />
     </article>
   );
 };

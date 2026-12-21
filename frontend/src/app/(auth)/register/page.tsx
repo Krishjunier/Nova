@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { registerUser } from '@/lib/auth';
 import { useAuthStore } from '@/store/auth';
+import { getSafeNextUrl } from '@/store/authPrompt';
 import { GoogleAuthButton } from '@/components/auth/GoogleAuthButton';
 import { SUPPORTED_LANGUAGES, useI18n } from '@/lib/i18n';
 
@@ -16,6 +17,14 @@ export default function RegisterPage() {
   const router = useRouter();
   const { setUser } = useAuthStore();
   const { t, dir, setAppLanguage } = useI18n();
+  const [nextUrl, setNextUrl] = useState('/home');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const rawNext = new URLSearchParams(window.location.search).get('next');
+      setNextUrl(getSafeNextUrl(rawNext, '/home'));
+    }
+  }, []);
   const [form, setForm] = useState({
     username: '',
     email: '',
@@ -48,7 +57,7 @@ export default function RegisterPage() {
     try {
       const user = await registerUser(form);
       setUser(user);
-      window.location.href = '/home';
+      window.location.href = nextUrl;
     } catch (err: any) {
       const fieldErrors = err?.response?.data;
       if (typeof fieldErrors === 'object' && fieldErrors !== null) {
@@ -82,6 +91,7 @@ export default function RegisterPage() {
       <div className="space-y-4">
         <GoogleAuthButton
           label={t('auth.sign_up_google')}
+          nextUrl={nextUrl}
           onError={(msg) => setError(msg)}
         />
 
