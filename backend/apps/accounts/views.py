@@ -125,7 +125,13 @@ class SendRegistrationOTPView(views.APIView):
             expires_at=now + timedelta(minutes=10),
         )
 
-        smtp_configured = bool(getattr(settings, 'EMAIL_HOST', ''))
+        email_backend = getattr(settings, 'EMAIL_BACKEND', '')
+        email_host = getattr(settings, 'EMAIL_HOST', '')
+        smtp_configured = (
+            email_backend == 'django.core.mail.backends.smtp.EmailBackend'
+            and bool(email_host)
+            and email_host != 'localhost'
+        )
         email_sent = False
         if smtp_configured:
             try:

@@ -151,7 +151,12 @@ export default function RegisterPage() {
       setResendCooldown(30);
       return true;
     } catch (err: any) {
-      setError(err?.response?.data?.error || err?.message || 'Could not send verification code.');
+      const status = err?.response?.status;
+      if (status === 404 || (status && status >= 500)) {
+        setError('Verification service is temporarily unavailable. Please try again in a moment.');
+      } else {
+        setError(err?.response?.data?.error || err?.message || 'Could not send verification code.');
+      }
       return false;
     } finally {
       setIsLoading(false);
