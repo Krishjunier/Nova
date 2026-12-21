@@ -8,6 +8,8 @@ class User(AbstractUser):
     display_name = models.CharField(max_length=100, blank=True)
     bio = models.TextField(max_length=500, blank=True)
     avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
+    avatar_image = models.ImageField(upload_to='avatars/3d/', null=True, blank=True)
+    avatar_config = models.JSONField(default=dict, blank=True)
     banner_image = models.ImageField(upload_to='banners/', null=True, blank=True)
     website = models.URLField(max_length=200, blank=True)
     location = models.CharField(max_length=100, blank=True)

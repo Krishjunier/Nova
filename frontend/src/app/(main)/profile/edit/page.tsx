@@ -21,7 +21,7 @@ import { toast } from 'sonner';
 import { useAuthStore } from '@/store/auth';
 import { api } from '@/lib/api';
 import { UserAvatar } from '@/components/user/UserAvatar';
-import { AvatarCreatorModal } from '@/components/user/AvatarCreatorModal';
+import { AvatarCreatorModal, type AvatarConfig } from '@/components/user/AvatarCreatorModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -236,6 +236,10 @@ export default function EditProfilePage() {
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [removeAvatar, setRemoveAvatar] = useState(false);
 
+  const [avatar3dFile, setAvatar3dFile] = useState<File | null>(null);
+  const [avatar3dPreview, setAvatar3dPreview] = useState<string | null>(null);
+  const [avatar3dConfig, setAvatar3dConfig] = useState<AvatarConfig | null>(null);
+
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
   const [removeBanner, setRemoveBanner] = useState(false);
@@ -255,6 +259,9 @@ export default function EditProfilePage() {
     setLocation(profileData.location || '');
     setWebsite(profileData.website || '');
     setDateOfBirth(profileData.date_of_birth || '');
+    if (profileData.avatar_config && Object.keys(profileData.avatar_config).length > 0) {
+      setAvatar3dConfig(profileData.avatar_config);
+    }
   }, []);
 
   // Load latest profile data from Django for the authenticated user
@@ -351,6 +358,13 @@ export default function EditProfilePage() {
         formData.append('avatar', avatarFile);
       } else if (removeAvatar) {
         formData.append('remove_avatar', 'true');
+      }
+
+      if (avatar3dFile) {
+        formData.append('avatar_image', avatar3dFile);
+      }
+      if (avatar3dConfig) {
+        formData.append('avatar_config', JSON.stringify(avatar3dConfig));
       }
 
       if (bannerFile) {
@@ -507,27 +521,37 @@ export default function EditProfilePage() {
             />
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setAvatarCreatorOpen(true)}
-            className="rounded-full h-8 px-3.5 text-xs font-semibold gap-1.5 border-primary/40 hover:bg-primary/10 text-primary"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Create Avatar</span>
-          </Button>
+          <div className="flex items-center gap-2.5">
+            {(avatar3dPreview || (user as any)?.avatar_image) && (
+              <img
+                src={avatar3dPreview || (user as any).avatar_image}
+                alt="3D Avatar preview"
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-primary/40"
+              />
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAvatarCreatorOpen(true)}
+              className="rounded-full h-8 px-3.5 text-xs font-semibold gap-1.5 border-primary/40 hover:bg-primary/10 text-primary"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{avatar3dConfig || (user as any)?.avatar_image ? 'Edit 3D Avatar' : 'Create 3D Avatar'}</span>
+            </Button>
+          </div>
         </div>
 
         <AvatarCreatorModal
           open={avatarCreatorOpen}
           onOpenChange={setAvatarCreatorOpen}
           currentPhotoUrl={activeAvatar || user.avatar}
-          onSave={(file, previewUrl) => {
-            setAvatarFile(file);
-            setAvatarPreview(previewUrl);
-            setRemoveAvatar(false);
-            toast.success('Custom avatar ready — click Save to apply!');
+          initialConfig={avatar3dConfig}
+          onSave={(file, previewUrl, cfg) => {
+            setAvatar3dFile(file);
+            setAvatar3dPreview(previewUrl);
+            setAvatar3dConfig(cfg);
+            toast.success('3D Avatar ready — click Save to apply!');
           }}
         />
 

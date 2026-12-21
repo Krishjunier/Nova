@@ -12,6 +12,7 @@ class UserSummarySerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'username', 'email', 'display_name', 'bio', 'avatar',
+            'avatar_image', 'avatar_config',
             'is_verified', 'is_private', 'is_following', 'follows_you',
             'has_requested_follow', 'is_self'
         ]
@@ -64,7 +65,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'username', 'email', 'display_name', 'bio',
-            'avatar', 'banner_image', 'website', 'location', 'date_of_birth',
+            'avatar', 'avatar_image', 'avatar_config', 'banner_image', 'website', 'location', 'date_of_birth',
             'preferred_language', 'timezone',
             'is_verified', 'is_private', 'follower_count', 'following_count',
             'post_count', 'name_change_count', 'former_names',
@@ -95,6 +96,9 @@ class UserProfileSerializer(serializers.ModelSerializer):
     def validate_avatar(self, value):
         return self._validate_profile_image(value, 'Profile picture')
 
+    def validate_avatar_image(self, value):
+        return self._validate_profile_image(value, '3D avatar image')
+
     def validate_banner_image(self, value):
         return self._validate_profile_image(value, 'Banner image')
 
@@ -105,12 +109,22 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return val
 
     def to_internal_value(self, data):
+        import json
         if hasattr(data, 'copy'):
             mutable = data.copy()
         else:
             mutable = dict(data)
         if mutable.get('date_of_birth') == '':
             mutable['date_of_birth'] = None
+        if isinstance(mutable.get('avatar_config'), str):
+            raw_cfg = mutable.get('avatar_config', '').strip()
+            if raw_cfg:
+                try:
+                    mutable['avatar_config'] = json.loads(raw_cfg)
+                except Exception:
+                    pass
+            else:
+                mutable['avatar_config'] = {}
         return super().to_internal_value(mutable)
 
     def update(self, instance, validated_data):
@@ -188,12 +202,22 @@ class RegisterSerializer(serializers.ModelSerializer):
         ]
 
     def to_internal_value(self, data):
+        import json
         if hasattr(data, 'copy'):
             mutable = data.copy()
         else:
             mutable = dict(data)
         if mutable.get('date_of_birth') == '':
             mutable['date_of_birth'] = None
+        if isinstance(mutable.get('avatar_config'), str):
+            raw_cfg = mutable.get('avatar_config', '').strip()
+            if raw_cfg:
+                try:
+                    mutable['avatar_config'] = json.loads(raw_cfg)
+                except Exception:
+                    pass
+            else:
+                mutable['avatar_config'] = {}
         return super().to_internal_value(mutable)
 
     def validate(self, attrs):

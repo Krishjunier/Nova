@@ -5,6 +5,7 @@ const nextConfig = {
   reactStrictMode: true,
   swcMinify: process.platform !== 'win32',
   skipTrailingSlashRedirect: true,
+  transpilePackages: ['three', '@react-three/fiber', '@react-three/drei', 'three-stdlib'],
   images: {
     remotePatterns: [
       { protocol: 'http', hostname: 'localhost' },

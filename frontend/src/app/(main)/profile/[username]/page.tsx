@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useInfiniteQuery } from '@tanstack/react-query';
 import {
@@ -15,6 +16,11 @@ import { FollowButton } from '@/components/user/FollowButton';
 import { PostCard } from '@/components/post/PostCard';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/EmptyState';
+
+const Avatar3DCanvas = dynamic(
+  () => import('@/components/user/Avatar3DCanvas').then((m) => m.Avatar3DCanvas),
+  { ssr: false }
+);
 
 const PROFILE_TABS = ['posts', 'replies', 'highlights', 'media', 'likes'] as const;
 type ProfileTab = (typeof PROFILE_TABS)[number];
@@ -90,9 +96,31 @@ export default function ProfilePage() {
     });
   }, [postsPages]);
 
+  const has3DAvatar = Boolean(
+    profile?.avatar_image || (profile?.avatar_config && Object.keys(profile.avatar_config).length > 0)
+  );
+
   useEffect(() => {
     setBannerError(false);
   }, [profile?.banner_image]);
+
+  // One-time auto-peek 3D flip on first profile visit
+  useEffect(() => {
+    if (!has3DAvatar || !profile?.username || typeof window === 'undefined') return;
+    const key = `nova_avatar_peek_${profile.username}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch {
+      return;
+    }
+    const t1 = setTimeout(() => setAvatarFlipped(true), 450);
+    const t2 = setTimeout(() => setAvatarFlipped(false), 2300);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [has3DAvatar, profile?.username]);
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
@@ -193,15 +221,20 @@ export default function ProfilePage() {
       {/* Profile Details */}
       <div className="px-4 pb-4 border-b border-border space-y-3.5">
         <div className="flex justify-between items-end -mt-12 sm:-mt-14 mb-2">
-          {/* Instagram-style Swipe / Tap 3D Flip Avatar ("Hi!" animation) */}
+          {/* Instagram-style Swipe / Tap 3D Flip Avatar (only interactive when 3D avatar exists) */}
           <div
-            className="relative w-24 h-24 sm:w-28 sm:h-28 cursor-pointer select-none group [perspective:900px]"
-            title="Swipe or tap to flip avatar"
-            onClick={() => setAvatarFlipped((v) => !v)}
+            className={`relative w-24 h-24 sm:w-28 sm:h-28 select-none group [perspective:900px] ${
+              has3DAvatar ? 'cursor-pointer' : ''
+            }`}
+            title={has3DAvatar ? 'Swipe or tap to flip to 3D Avatar' : undefined}
+            onClick={() => {
+              if (has3DAvatar) setAvatarFlipped((v) => !v);
+            }}
             onTouchStart={(e) => {
-              avatarSwipeStartX.current = e.touches[0]?.clientX ?? null;
+              if (has3DAvatar) avatarSwipeStartX.current = e.touches[0]?.clientX ?? null;
             }}
             onTouchEnd={(e) => {
+              if (!has3DAvatar) return;
               const startX = avatarSwipeStartX.current;
               const endX = e.changedTouches[0]?.clientX ?? null;
               avatarSwipeStartX.current = null;
@@ -210,12 +243,12 @@ export default function ProfilePage() {
               }
             }}
             onPointerDown={(e) => {
-              if (e.pointerType === 'mouse') {
+              if (has3DAvatar && e.pointerType === 'mouse') {
                 avatarSwipeStartX.current = e.clientX;
               }
             }}
             onPointerUp={(e) => {
-              if (e.pointerType === 'mouse' && avatarSwipeStartX.current !== null) {
+              if (has3DAvatar && e.pointerType === 'mouse' && avatarSwipeStartX.current !== null) {
                 if (Math.abs(e.clientX - avatarSwipeStartX.current) >= 20) {
                   setAvatarFlipped((v) => !v);
                 }
@@ -225,24 +258,31 @@ export default function ProfilePage() {
           >
             <div
               className={`relative w-full h-full rounded-full transition-transform duration-500 [transform-style:preserve-3d] ${
-                avatarFlipped ? '[transform:rotateY(180deg)]' : ''
+                avatarFlipped && has3DAvatar ? '[transform:rotateY(180deg)]' : ''
               }`}
             >
-              {/* Front: Profile Photo */}
+              {/* Front: Real Profile Picture */}
               <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden [backface-visibility:hidden]">
                 <UserAvatar user={profile} size="2xl" className="w-24 h-24 sm:w-28 sm:h-28 text-3xl" />
               </div>
 
-              {/* Back: Animated "Hi! 👋" Greeting */}
-              <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden bg-gradient-to-br from-violet-600 via-primary to-indigo-700 flex flex-col items-center justify-center text-white shadow-lg [backface-visibility:hidden] [transform:rotateY(180deg)]">
-                <span className="nova-wave-hand text-3xl sm:text-4xl leading-none">👋</span>
-                <span className="mt-1 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-xs text-xs font-extrabold tracking-wide shadow-xs">
-                  Hi!
-                </span>
-              </div>
+              {/* Back: Live Waving 3D Avatar (lazy-mounted when flipped) or avatar_image fallback */}
+              {has3DAvatar && (
+                <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden bg-gradient-to-br from-violet-600 via-primary to-indigo-700 [backface-visibility:hidden] [transform:rotateY(180deg)]">
+                  {avatarFlipped && profile.avatar_config && Object.keys(profile.avatar_config).length > 0 ? (
+                    <Avatar3DCanvas config={profile.avatar_config} mode="wave" />
+                  ) : profile.avatar_image ? (
+                    <img
+                      src={profile.avatar_image}
+                      alt={`${profile.display_name || profile.username}'s 3D Avatar`}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : null}
+                </div>
+              )}
             </div>
 
-            {avatarFlipped && (
+            {avatarFlipped && has3DAvatar && (
               <div className="absolute -top-3 -right-2 px-2 py-0.5 rounded-full bg-primary text-white text-[10px] font-bold shadow-md animate-bounce pointer-events-none">
                 Hi! 👋
               </div>
