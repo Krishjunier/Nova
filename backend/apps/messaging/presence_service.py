@@ -181,6 +181,8 @@ def user_connected(user_id: str, username: str, channel_name: str) -> dict:
             r.setex(f"presence:conn:{user_id_str}:{channel_name}", CONNECTION_TTL_SECONDS, '1')
             r.sadd(f"presence:conns:{user_id_str}", channel_name)
             r.expire(f"presence:conns:{user_id_str}", CONNECTION_TTL_SECONDS * 2)
+            if username_clean:
+                r.setex(f"presence:uname:{user_id_str}", CONNECTION_TTL_SECONDS * 2, username_clean)
             active_count = _redis_active_count(r, user_id_str)
             just_came_online = prev_count == 0 and active_count > 0
         except Exception:
@@ -359,6 +361,33 @@ def get_user_presence(target_user_id: str, target_username: str = None, requeste
         'last_seen': last_seen_reported,
         'privacy_masked': not show_online or not show_last_seen,
     }
+
+
+def get_all_online_usernames() -> list[str]:
+    """Returns currently online lowercase usernames (respecting show_online_status)."""
+    usernames = []
+    r = _get_redis()
+    if r is not None:
+        try:
+            for key in r.scan_iter(match="presence:conns:*", count=100):
+                uid = key.split("presence:conns:", 1)[-1]
+                if _redis_active_count(r, uid) > 0:
+                    settings_doc = get_user_presence_settings(uid)
+                    if settings_doc.get('show_online_status', True):
+                        uname = r.get(f"presence:uname:{uid}")
+                        if uname:
+                            usernames.append(uname)
+            return sorted(set(usernames))
+        except Exception:
+            pass
+
+    with _lock:
+        for uid, entry in list(_LOCAL_STATE.items()):
+            if _local_active_count(uid) > 0:
+                if get_user_presence_settings(uid).get('show_online_status', True):
+                    if entry.get('username'):
+                        usernames.append(entry['username'])
+    return sorted(set(usernames))
 
 
 def clear_all_presence():
