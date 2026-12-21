@@ -87,15 +87,17 @@ export const PostComposer: React.FC<PostComposerProps> = ({
   const maxChars = 2000;
 
   return (
-    <div className="p-4 border-b border-border/80 flex gap-3 bg-card/20">
+    <div className={`${isReply ? 'px-4 py-3 space-y-0 bg-background' : 'p-4 bg-card/20'} border-b border-border/80 flex gap-3`}>
       <UserAvatar user={user} size="md" />
-      <div className="flex-1 space-y-3">
+      <div className={`flex-1 min-w-0 ${isReply ? 'space-y-2' : 'space-y-3'}`}>
         <textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder={effectivePlaceholder}
-          rows={3}
-          className="w-full bg-transparent resize-none border-none outline-none text-foreground placeholder:text-muted-foreground text-sm leading-relaxed"
+          rows={isReply ? 2 : 3}
+          className={`w-full bg-transparent resize-none border-none outline-none text-foreground placeholder:text-muted-foreground text-sm leading-relaxed ${
+            isReply ? 'min-h-[68px]' : ''
+          }`}
           maxLength={maxChars}
         />
 
@@ -136,7 +138,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         )}
 
         {/* Action Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+        <div className={`flex flex-wrap items-center justify-between gap-2 border-t border-border/60 ${isReply ? 'pt-1.5' : 'pt-2'}`}>
           <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
             <input
               ref={fileInputRef}

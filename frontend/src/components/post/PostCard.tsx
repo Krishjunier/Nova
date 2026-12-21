@@ -24,11 +24,21 @@ import {
 
 export interface PostCardProps {
   post: any;
+  compact?: boolean;
+  showThreadLine?: boolean;
+  onReplyClick?: (post: any) => void;
   onPostDeleted?: (id: string) => void;
   onPostHidden?: (id: string) => void;
 }
 
-export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostHidden }) => {
+export const PostCard: React.FC<PostCardProps> = ({
+  post,
+  compact = false,
+  showThreadLine = false,
+  onReplyClick,
+  onPostDeleted,
+  onPostHidden,
+}) => {
   const router = useRouter();
   const pathname = usePathname();
   const { user } = useAuthStore();
@@ -120,6 +130,10 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
     e.preventDefault();
     e.stopPropagation();
     if (!requireAuth({ type: 'comment', postId: String(post.id), returnTo: `/post/${post.id}` })) return;
+    if (onReplyClick) {
+      onReplyClick(post);
+      return;
+    }
     router.push(`/post/${post.id}`);
   };
 
@@ -262,7 +276,11 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
   const recommendationReason = post.recommendation_reason || post.recommendationReason;
 
   return (
-    <article className="p-4 border-b border-border/70 hover:bg-card/40 transition-colors relative group/card">
+    <article
+      className={`${
+        compact ? 'px-4 py-3.5' : 'p-4'
+      } border-b border-border/70 hover:bg-card/40 transition-colors relative group/card`}
+    >
       {/* Repost Header if applicable */}
       {post.post_type === 'repost' && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2 pl-6">
@@ -280,10 +298,15 @@ export const PostCard: React.FC<PostCardProps> = ({ post, onPostDeleted, onPostH
       )}
 
       <div className="flex gap-3">
-        {/* Author Avatar */}
-        <Link href={`/profile/${post.author?.username}`} className="shrink-0">
-          <UserAvatar user={post.author} size="md" />
-        </Link>
+        {/* Author Avatar + optional vertical thread connector */}
+        <div className="flex flex-col items-center shrink-0">
+          <Link href={`/profile/${post.author?.username}`} className="shrink-0">
+            <UserAvatar user={post.author} size="md" />
+          </Link>
+          {showThreadLine && (
+            <div className="w-0.5 flex-1 bg-border/70 mt-1.5 rounded-full min-h-[16px]" />
+          )}
+        </div>
 
         {/* Post Body */}
         <div className="flex-1 min-w-0">
