@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
-import { Check, Loader2, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Check, ImagePlus, Loader2, RotateCcw, Shuffle, Sparkles, UserCheck, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
@@ -71,17 +72,190 @@ interface AvatarCreatorModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (file: File, previewUrl: string) => void;
+  currentPhotoUrl?: string | null;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function closestColor(rgb: [number, number, number], palette: readonly string[]): string {
+  let best = palette[0];
+  let bestDist = Infinity;
+  for (const hex of palette) {
+    const [r2, g2, b2] = hexToRgb(hex);
+    const d = (rgb[0] - r2) ** 2 + (rgb[1] - g2) ** 2 + (rgb[2] - b2) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = hex;
+    }
+  }
+  return best;
+}
+
+function sampleRegionRgb(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number
+): [number, number, number] {
+  const data = ctx.getImageData(x0, y0, w, h).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    r += data[i];
+    g += data[i + 1];
+    b += data[i + 2];
+    count++;
+  }
+  if (!count) return [128, 128, 128];
+  return [Math.round(r / count), Math.round(g / count), Math.round(b / count)];
 }
 
 export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
   open,
   onOpenChange,
   onSave,
+  currentPhotoUrl,
 }) => {
   const [config, setConfig] = useState<AvatarConfig>(DEFAULT_CONFIG);
   const [activeTab, setActiveTab] = useState<TabId>('face');
   const [exporting, setExporting] = useState(false);
+  const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      stopCamera();
+    }
+    return () => stopCamera();
+  }, [open]);
+
+  const applyPhotoToAvatar = (imgEl: HTMLImageElement | HTMLVideoElement, w: number, h: number) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(imgEl, 0, 0, 128, 128);
+
+    const faceRgb = sampleRegionRgb(ctx, 44, 44, 40, 40);
+    const hairRgb = sampleRegionRgb(ctx, 44, 14, 40, 20);
+    const outfitRgb = sampleRegionRgb(ctx, 38, 100, 52, 24);
+    const bgRgb = sampleRegionRgb(ctx, 4, 4, 24, 24);
+
+    const matchedSkin = closestColor(faceRgb, SKIN_TONES);
+    const matchedHair = closestColor(hairRgb, HAIR_COLORS);
+    const matchedOutfit = closestColor(outfitRgb, OUTFIT_COLORS);
+    const matchedBgHex = closestColor(
+      bgRgb,
+      BG_OPTIONS.map((b) => b.c1)
+    );
+    const matchedBg = BG_OPTIONS.find((b) => b.c1 === matchedBgHex)?.id || 'nova';
+    const brightness = (faceRgb[0] + faceRgb[1] + faceRgb[2]) / 3;
+
+    setConfig((prev) => ({
+      ...prev,
+      skinColor: matchedSkin,
+      hairColor: matchedHair,
+      outfitColor: matchedOutfit,
+      bgId: matchedBg,
+      eyeStyle: brightness > 150 ? 'happy' : 'classic',
+      mouthStyle: brightness > 140 ? 'grin' : 'smile',
+    }));
+    toast.success('Generated avatar from photo! Fine-tune any trait below.');
+  };
+
+  const handleAnalyzePhotoUrl = async (url: string) => {
+    setAnalyzingPhoto(true);
+    try {
+      let objectUrl: string | null = null;
+      let loadSrc = url;
+      if (url.startsWith('http')) {
+        try {
+          const resp = await fetch(url);
+          const blob = await resp.blob();
+          objectUrl = URL.createObjectURL(blob);
+          loadSrc = objectUrl;
+        } catch {
+          // Fallback to direct crossOrigin image load
+        }
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          applyPhotoToAvatar(img, img.naturalWidth || 128, img.naturalHeight || 128);
+        } catch {
+          toast.error('Could not sample colors from this photo.');
+        } finally {
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+          setAnalyzingPhoto(false);
+        }
+      };
+      img.onerror = () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        toast.error('Could not load photo for avatar conversion.');
+        setAnalyzingPhoto(false);
+      };
+      img.src = loadSrc;
+    } catch {
+      setAnalyzingPhoto(false);
+      toast.error('Could not convert photo to avatar.');
+    }
+  };
+
+  const handleStartCamera = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      toast.error('Camera capture is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      streamRef.current = stream;
+      setCameraOpen(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 50);
+    } catch {
+      toast.error('Camera permission denied or unavailable.');
+    }
+  };
+
+  const handleSnapSelfie = () => {
+    if (!videoRef.current) return;
+    applyPhotoToAvatar(videoRef.current, videoRef.current.videoWidth || 128, videoRef.current.videoHeight || 128);
+    stopCamera();
+  };
+
+  const handleUploadPhotoPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const objUrl = URL.createObjectURL(file);
+    void handleAnalyzePhotoUrl(objUrl);
+  };
 
   const bg = BG_OPTIONS.find((b) => b.id === config.bgId) || BG_OPTIONS[0];
 
@@ -194,6 +368,73 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
             </Button>
           </div>
         </DialogHeader>
+
+        {/* Photo-to-Avatar & Selfie Capture Bar */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {currentPhotoUrl && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={analyzingPhoto}
+              onClick={() => handleAnalyzePhotoUrl(currentPhotoUrl)}
+              className="rounded-full h-8 px-3 text-xs gap-1.5 border-primary/40 hover:bg-primary/10"
+            >
+              {analyzingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 text-primary" />}
+              <span>From Profile Photo</span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => (cameraOpen ? stopCamera() : handleStartCamera())}
+            className="rounded-full h-8 px-3 text-xs gap-1.5"
+          >
+            <Camera className="w-3.5 h-3.5 text-primary" />
+            <span>{cameraOpen ? 'Close Camera' : 'Take Selfie'}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={analyzingPhoto}
+            onClick={() => photoInputRef.current?.click()}
+            className="rounded-full h-8 px-3 text-xs gap-1.5"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-primary" />
+            <span>Upload Photo</span>
+          </Button>
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={handleUploadPhotoPick}
+          />
+        </div>
+
+        {/* Live Camera Selfie Capture View */}
+        {cameraOpen && (
+          <div className="relative rounded-2xl overflow-hidden border border-primary/40 bg-black flex flex-col items-center p-2 gap-2">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="w-44 h-44 rounded-full object-cover scale-x-[-1] border-2 border-primary"
+            />
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" onClick={handleSnapSelfie} className="rounded-full px-4 h-8 text-xs gap-1.5">
+                <Camera className="w-3.5 h-3.5" />
+                <span>Snap & Convert</span>
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={stopCamera} className="rounded-full h-8 text-xs text-white">
+                <X className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Live 512x512 SVG Preview */}
         <div className="flex justify-center py-2">

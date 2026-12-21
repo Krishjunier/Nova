@@ -522,6 +522,7 @@ export default function EditProfilePage() {
         <AvatarCreatorModal
           open={avatarCreatorOpen}
           onOpenChange={setAvatarCreatorOpen}
+          currentPhotoUrl={activeAvatar || user.avatar}
           onSave={(file, previewUrl) => {
             setAvatarFile(file);
             setAvatarPreview(previewUrl);

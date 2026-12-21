@@ -27,6 +27,8 @@ export default function ProfilePage() {
   const [isMessaging, setIsMessaging] = useState(false);
   const [showNameHistory, setShowNameHistory] = useState(false);
   const [bannerError, setBannerError] = useState(false);
+  const [avatarFlipped, setAvatarFlipped] = useState(false);
+  const avatarSwipeStartX = useRef<number | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const { data: presence } = useQuery({
@@ -191,8 +193,60 @@ export default function ProfilePage() {
       {/* Profile Details */}
       <div className="px-4 pb-4 border-b border-border space-y-3.5">
         <div className="flex justify-between items-end -mt-12 sm:-mt-14 mb-2">
-          <div className="rounded-full ring-4 ring-background overflow-hidden">
-            <UserAvatar user={profile} size="2xl" className="w-24 h-24 sm:w-28 sm:h-28 text-3xl" />
+          {/* Instagram-style Swipe / Tap 3D Flip Avatar ("Hi!" animation) */}
+          <div
+            className="relative w-24 h-24 sm:w-28 sm:h-28 cursor-pointer select-none group [perspective:900px]"
+            title="Swipe or tap to flip avatar"
+            onClick={() => setAvatarFlipped((v) => !v)}
+            onTouchStart={(e) => {
+              avatarSwipeStartX.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startX = avatarSwipeStartX.current;
+              const endX = e.changedTouches[0]?.clientX ?? null;
+              avatarSwipeStartX.current = null;
+              if (startX !== null && endX !== null && Math.abs(endX - startX) >= 20) {
+                setAvatarFlipped((v) => !v);
+              }
+            }}
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse') {
+                avatarSwipeStartX.current = e.clientX;
+              }
+            }}
+            onPointerUp={(e) => {
+              if (e.pointerType === 'mouse' && avatarSwipeStartX.current !== null) {
+                if (Math.abs(e.clientX - avatarSwipeStartX.current) >= 20) {
+                  setAvatarFlipped((v) => !v);
+                }
+                avatarSwipeStartX.current = null;
+              }
+            }}
+          >
+            <div
+              className={`relative w-full h-full rounded-full transition-transform duration-500 [transform-style:preserve-3d] ${
+                avatarFlipped ? '[transform:rotateY(180deg)]' : ''
+              }`}
+            >
+              {/* Front: Profile Photo */}
+              <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden [backface-visibility:hidden]">
+                <UserAvatar user={profile} size="2xl" className="w-24 h-24 sm:w-28 sm:h-28 text-3xl" />
+              </div>
+
+              {/* Back: Animated "Hi! 👋" Greeting */}
+              <div className="absolute inset-0 rounded-full ring-4 ring-background overflow-hidden bg-gradient-to-br from-violet-600 via-primary to-indigo-700 flex flex-col items-center justify-center text-white shadow-lg [backface-visibility:hidden] [transform:rotateY(180deg)]">
+                <span className="nova-wave-hand text-3xl sm:text-4xl leading-none">👋</span>
+                <span className="mt-1 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-xs text-xs font-extrabold tracking-wide shadow-xs">
+                  Hi!
+                </span>
+              </div>
+            </div>
+
+            {avatarFlipped && (
+              <div className="absolute -top-3 -right-2 px-2 py-0.5 rounded-full bg-primary text-white text-[10px] font-bold shadow-md animate-bounce pointer-events-none">
+                Hi! 👋
+              </div>
+            )}
           </div>
           <div>
             {isSelf ? (
