@@ -618,6 +618,7 @@ def generate_3d_avatar_image(
     if gemini_key:
         models_to_try = [
             os.getenv('GEMINI_IMAGE_MODEL', 'gemini-2.5-flash-image'),
+            'gemini-3.1-flash-image-preview',
             'gemini-2.0-flash-exp-image-generation',
         ]
         last_err = None
