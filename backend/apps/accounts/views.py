@@ -570,6 +570,71 @@ class MuteToggleView(views.APIView):
 
 _AVATAR_GEN_DAILY_LIMIT = 5
 _AVATAR_GEN_FALLBACK_COUNTS: dict[str, int] = {}
+_MODEL_COOLDOWNS: dict[str, float] = {}
+
+
+def _is_model_in_cooldown(model: str) -> int:
+    import time
+    from django.core.cache import cache
+    key = f"avatar_model_cd:{model}"
+    try:
+        exp = cache.get(key)
+        if exp and float(exp) > time.time():
+            return max(1, int(float(exp) - time.time()))
+    except Exception:
+        pass
+    exp_local = _MODEL_COOLDOWNS.get(model, 0.0)
+    if exp_local > time.time():
+        return max(1, int(exp_local - time.time()))
+    return 0
+
+
+def _set_model_cooldown(model: str, seconds: int) -> None:
+    import time
+    from django.core.cache import cache
+    ttl = max(5, min(int(seconds), 3600))
+    exp = time.time() + ttl
+    _MODEL_COOLDOWNS[model] = exp
+    try:
+        cache.set(f"avatar_model_cd:{model}", exp, timeout=ttl)
+    except Exception:
+        pass
+
+
+def _parse_gemini_quota_info(resp) -> tuple[str, int, bool]:
+    """
+    Returns (short_message, retry_after_seconds, is_daily_or_zero_tier).
+    """
+    import re
+    retry_after = 0
+    is_daily = False
+    detail = ""
+    hdr = resp.headers.get('Retry-After')
+    if hdr and str(hdr).strip().isdigit():
+        retry_after = int(str(hdr).strip())
+    try:
+        err = resp.json().get('error', {})
+        detail = str(err.get('message') or '')
+        for d in err.get('details') or []:
+            dtype = str(d.get('@type') or '')
+            if 'RetryInfo' in dtype and d.get('retryDelay'):
+                m = re.search(r'(\d+)', str(d.get('retryDelay')))
+                if m:
+                    retry_after = max(retry_after, int(m.group(1)))
+            if 'QuotaFailure' in dtype:
+                for v in d.get('violations') or []:
+                    qid = str(v.get('quotaId') or '')
+                    if 'PerDay' in qid or 'FreeTier' in qid or v.get('quotaValue') == '0':
+                        is_daily = True
+        if 'limit: 0' in detail or 'PerDay' in detail or 'free_tier' in detail.lower():
+            is_daily = True
+    except Exception:
+        pass
+    if is_daily:
+        retry_after = max(retry_after, 900)  # 15 min cooldown for exhausted daily/free-tier quota
+    elif retry_after <= 0:
+        retry_after = 30
+    return (detail[:180] if detail else f"Gemini ({resp.status_code})"), retry_after, is_daily
 
 
 def _build_3d_avatar_prompt(style: str, backdrop: str, expression: str) -> str:
@@ -622,6 +687,7 @@ def generate_3d_avatar_image(
         raise LookupError("ai_provider_unconfigured")
 
     last_err: Exception | None = None
+    last_retry_after = 0
 
     if gemini_key:
         models_to_try = [
@@ -629,6 +695,12 @@ def generate_3d_avatar_image(
             'gemini-3.1-flash-image-preview',
         ]
         for model in dict.fromkeys(models_to_try):
+            cd = _is_model_in_cooldown(model)
+            if cd > 0:
+                last_retry_after = max(last_retry_after, cd)
+                last_err = PermissionError(f"Gemini quota cooldown active ({cd}s remaining).")
+                continue
+
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
             payload = {
                 "contents": [
@@ -651,24 +723,26 @@ def generate_3d_avatar_image(
             try:
                 resp = requests.post(url, json=payload, timeout=45)
             except requests.Timeout:
+                _set_model_cooldown(model, 15)
                 last_err = TimeoutError("Gemini image API timed out.")
                 continue
             except requests.RequestException:
+                _set_model_cooldown(model, 15)
                 last_err = RuntimeError("Gemini image API connection failed.")
                 continue
 
             if not resp.ok:
-                err_msg = f"Gemini image API error ({resp.status_code})"
-                try:
-                    detail = resp.json().get('error', {}).get('message')
-                    if detail:
-                        err_msg = f"Gemini ({resp.status_code}): {detail[:180]}"
-                except Exception:
-                    pass
+                detail, retry_after, is_daily = _parse_gemini_quota_info(resp)
                 if resp.status_code == 429:
-                    last_err = PermissionError(err_msg)
+                    _set_model_cooldown(model, retry_after)
+                    last_retry_after = max(last_retry_after, retry_after)
+                    last_err = PermissionError(
+                        "AI image generation is temporarily unavailable because the image provider's quota has been exceeded."
+                    )
                     continue
-                last_err = RuntimeError(err_msg)
+                if resp.status_code in (500, 502, 503):
+                    _set_model_cooldown(model, 20)
+                last_err = RuntimeError(f"Gemini ({resp.status_code}): {detail}")
                 continue
 
             data = resp.json()
@@ -734,6 +808,7 @@ class Generate3DAvatarView(views.APIView):
 
     def post(self, request):
         import base64
+        import os
         from datetime import datetime, timezone as dt_timezone
         from django.core.cache import cache
         from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
@@ -799,6 +874,16 @@ class Generate3DAvatarView(views.APIView):
         backdrop = str(request.data.get('backdrop') or 'NOVA Purple')
         expression = str(request.data.get('expression') or 'wave_hi')
 
+        inflight_key = f"avatar_gen_inflight:{request.user.id}"
+        try:
+            if not cache.add(inflight_key, '1', timeout=60):
+                return Response(
+                    {'error': 'An avatar generation is already in progress. Please wait a moment.'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+        except Exception:
+            pass
+
         try:
             img_bytes, img_mime, provider = generate_3d_avatar_image(
                 photo_bytes=photo_bytes,
@@ -812,14 +897,17 @@ class Generate3DAvatarView(views.APIView):
                 {
                     'error': 'AI 3D Avatar generation is not configured on this server (missing GEMINI_API_KEY or OPENAI_API_KEY). Use the 3D Customizer tab instead.',
                     'code': 'ai_provider_unconfigured',
+                    'openai_configured': bool(os.getenv('OPENAI_API_KEY', '').strip()),
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except PermissionError as exc:
             return Response(
                 {
-                    'error': f'{exc} — Enable billing on your Gemini API key or use the 3D Customizer tab.',
+                    'error': "AI image generation is temporarily unavailable because the image provider's quota has been exceeded.",
                     'code': 'ai_quota_exceeded',
+                    'retry_after': 60,
+                    'openai_configured': bool(os.getenv('OPENAI_API_KEY', '').strip()),
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
@@ -830,9 +918,14 @@ class Generate3DAvatarView(views.APIView):
             )
         except Exception as exc:
             return Response(
-                {'error': f'Could not generate 3D avatar right now: {exc}'},
-                status=status.HTTP_502_BAD_GATEWAY,
+                {'error': 'AI image generation is temporarily unavailable. Please try again or switch to the 3D Customizer.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        finally:
+            try:
+                cache.delete(inflight_key)
+            except Exception:
+                pass
 
         new_count = used_today + 1
         try:

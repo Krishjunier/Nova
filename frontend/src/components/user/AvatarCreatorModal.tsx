@@ -272,6 +272,7 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
   };
 
   const handleGenerateAiAvatar = async () => {
+    if (aiGenerating) return;
     setAiGenerating(true);
     setAiError(null);
     try {
@@ -291,12 +292,15 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
         setAiResultUrl(res.data.image_data_url);
         toast.success('AI 3D Avatar generated!');
       } else {
-        setAiError('No image returned by AI provider.');
+        setAiError('No image returned by AI provider. Please retry or switch to 3D Customizer.');
       }
     } catch (err: any) {
-      const msg = err?.response?.data?.error || err?.message || 'Could not generate AI 3D avatar.';
+      const status = err?.response?.status;
+      const msg =
+        status === 429
+          ? "AI image generation is temporarily unavailable because the image provider's quota has been exceeded."
+          : err?.response?.data?.error || 'AI image generation is temporarily unavailable right now.';
       setAiError(msg);
-      toast.error(msg);
     } finally {
       setAiGenerating(false);
     }
@@ -550,15 +554,25 @@ export const AvatarCreatorModal: React.FC<AvatarCreatorModalProps> = ({
             </div>
 
             {aiError && (
-              <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/25 text-xs text-destructive flex flex-col gap-2">
-                <span>{aiError}</span>
-                <button
-                  type="button"
-                  onClick={() => setStudioMode('customizer')}
-                  className="text-left text-primary font-semibold hover:underline"
-                >
-                  Switch to 3D Customizer →
-                </button>
+              <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/25 text-xs text-destructive space-y-2.5">
+                <p>{aiError}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={aiGenerating}
+                    onClick={handleGenerateAiAvatar}
+                    className="px-3 py-1 rounded-full bg-background/80 border border-border text-foreground font-semibold hover:bg-background transition-colors"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStudioMode('customizer')}
+                    className="px-3 py-1 rounded-full bg-primary/15 text-primary font-semibold hover:bg-primary/25 transition-colors"
+                  >
+                    Switch to 3D Customizer →
+                  </button>
+                </div>
               </div>
             )}
 
