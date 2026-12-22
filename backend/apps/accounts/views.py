@@ -681,9 +681,11 @@ def generate_3d_avatar_image(
 
     prompt = _build_3d_avatar_prompt(style, backdrop, expression)
     gemini_key = (os.getenv('GEMINI_API_KEY') or '').strip()
+    fal_key = (os.getenv('FAL_KEY') or '').strip()
+    hf_token = (os.getenv('HF_TOKEN') or '').strip()
     openai_key = (os.getenv('OPENAI_API_KEY') or '').strip()
 
-    if not gemini_key and not openai_key:
+    if not gemini_key and not fal_key and not hf_token and not openai_key:
         raise LookupError("ai_provider_unconfigured")
 
     last_err: Exception | None = None
@@ -756,6 +758,70 @@ def generate_3d_avatar_image(
                         mime = inline.get('mimeType') or inline.get('mime_type') or 'image/png'
                         return raw, mime, 'gemini'
             last_err = RuntimeError("Gemini did not return an image.")
+
+    # 2. Qwen/Qwen-Image-Edit-2511 (via fal.ai FAL_KEY or Hugging Face Inference Providers HF_TOKEN)
+    if fal_key or hf_token:
+        qwen_model_key = 'qwen-image-edit-2511'
+        cd = _is_model_in_cooldown(qwen_model_key)
+        if cd > 0:
+            last_err = PermissionError(f"Qwen Image Edit cooldown active ({cd}s remaining).")
+        else:
+            qwen_prompt = (
+                "Transform the person in the provided reference photograph into a polished, high-quality "
+                "stylized 3D character avatar (Pixar/Instagram 3D sculpt, smooth realistic materials, "
+                "soft studio lighting). Preserve recognizable facial characteristics, face shape, skin tone, "
+                "hairstyle, facial hair, and glasses if worn. "
+                f"Style and pose: {style}, {expression.replace('_', ' ')}, clean {backdrop} background. "
+                "Centered head-and-shoulders square composition suitable for a social media profile."
+            )
+            data_uri = f"data:{photo_mime or 'image/jpeg'};base64,{base64.b64encode(photo_bytes).decode('ascii')}"
+            qwen_payload = {
+                "prompt": qwen_prompt,
+                "image_urls": [data_uri],
+                "image_size": "square_hd",
+                "num_inference_steps": 28,
+                "true_cfg_scale": 4.0,
+            }
+            if fal_key:
+                qwen_url = "https://fal.run/fal-ai/qwen-image-edit-2511"
+                qwen_headers = {"Authorization": f"Key {fal_key}", "Content-Type": "application/json"}
+            else:
+                qwen_url = "https://router.huggingface.co/fal-ai/fal-ai/qwen-image-edit-2511"
+                qwen_headers = {"Authorization": f"Bearer {hf_token}", "Content-Type": "application/json"}
+
+            try:
+                resp = requests.post(qwen_url, json=qwen_payload, headers=qwen_headers, timeout=60)
+                if not resp.ok:
+                    if resp.status_code == 429:
+                        _set_model_cooldown(qwen_model_key, 120)
+                        last_err = PermissionError("AI image generation quota exceeded on Qwen Image Edit.")
+                    elif resp.status_code in (401, 403):
+                        _set_model_cooldown(qwen_model_key, 300)
+                        last_err = RuntimeError("Qwen Image Edit authentication failed.")
+                    elif resp.status_code == 404:
+                        _set_model_cooldown(qwen_model_key, 300)
+                        last_err = RuntimeError("Qwen Image Edit model unavailable.")
+                    else:
+                        _set_model_cooldown(qwen_model_key, 20)
+                        last_err = RuntimeError(f"Qwen Image Edit error ({resp.status_code}).")
+                else:
+                    ct = (resp.headers.get('Content-Type') or '').lower()
+                    if ct.startswith('image/'):
+                        return resp.content, ct.split(';')[0], 'qwen'
+                    qdata = resp.json()
+                    images = qdata.get('images') or []
+                    if images and images[0].get('url'):
+                        img_resp = requests.get(images[0]['url'], timeout=30)
+                        if img_resp.ok:
+                            img_ct = (img_resp.headers.get('Content-Type') or 'image/png').split(';')[0]
+                            return img_resp.content, img_ct, 'qwen'
+                    last_err = RuntimeError("Qwen Image Edit did not return an image.")
+            except requests.Timeout:
+                _set_model_cooldown(qwen_model_key, 20)
+                last_err = TimeoutError("Qwen Image Edit timed out.")
+            except requests.RequestException:
+                _set_model_cooldown(qwen_model_key, 20)
+                last_err = RuntimeError("Qwen Image Edit connection failed.")
 
     if openai_key:
         try:
